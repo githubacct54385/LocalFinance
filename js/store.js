@@ -85,9 +85,31 @@ export async function exportBackup() {
   };
 }
 
+const isStr = (v) => typeof v === 'string';
+const optStr = (v) => v == null || typeof v === 'string';
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Check the shape of every record before anything is replaced. A backup is a file from outside the
+ * app, so a hand-edited or corrupted one must not be able to store odd values (for example a date
+ * that is really markup) that the UI later renders.
+ */
 export function validateBackup(data) {
-  if (data?.app !== 'localfinance' || !Array.isArray(data.accounts) || !Array.isArray(data.transactions)) {
-    throw new Error('Not a LocalFinance backup file.');
+  const bad = () => { throw new Error('Not a LocalFinance backup file.'); };
+  if (data?.app !== 'localfinance' || !Array.isArray(data.accounts) || !Array.isArray(data.transactions)) bad();
+  for (const a of data.accounts) {
+    if (!isStr(a?.id) || !isStr(a.name) || !optStr(a.type)) bad();
+  }
+  for (const t of data.transactions) {
+    if (!isStr(t?.id) || !isStr(t.accountId) || !isStr(t.date) || !ISO_DATE.test(t.date)
+      || !Number.isInteger(t.amount) || !optStr(t.description) || !optStr(t.checkNo) || !optStr(t.status)
+      || !optStr(t.category) || !optStr(t.note) || !optStr(t.key)) bad();
+  }
+  if (data.rules != null) {
+    if (!Array.isArray(data.rules)) bad();
+    for (const r of data.rules) {
+      if (!isStr(r?.match) || !isStr(r.category) || !optStr(r.mode)) bad();
+    }
   }
 }
 

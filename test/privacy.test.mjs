@@ -17,16 +17,23 @@ test('page CSP forbids all network requests and third-party code', () => {
   assert.match(csp, /script-src 'self'(;|$)/);
   assert.match(csp, /style-src 'self'(;|$)/);
   assert.match(csp, /default-src 'none'/);
-  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|https?:/);
+  assert.match(csp, /img-src 'self' data:(;|$)/);
+  assert.match(csp, /worker-src 'self'(;|$)/);
+  assert.match(csp, /base-uri 'none'/);
+  assert.match(csp, /form-action 'none'/);
+  assert.doesNotMatch(csp, /unsafe-|strict-dynamic|https?:|wss?:|\*|blob:/);
 });
 
 test('app code makes no network calls and loads nothing from other origins', () => {
-  for (const f of [...jsFiles, 'index.html', 'css/styles.css', 'manifest.webmanifest']) {
+  for (const f of [...jsFiles, 'sw.js', 'index.html', 'css/styles.css', 'manifest.webmanifest']) {
     const src = read(f);
-    assert.doesNotMatch(src, /https?:\/\//, `${f} references an external URL`);
+    assert.doesNotMatch(src, /https?:\/\/|wss?:\/\/|["'(]\/\/[a-z0-9]/i, `${f} references an external URL`);
   }
+  // RTCPeerConnection is listed because WebRTC is not covered by connect-src in every browser.
+  // window.open and location assignment are listed because CSP does not govern navigation.
+  const banned = /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts|RTCPeerConnection|WebTransport|\bwindow\.open\(|location\s*(\.href\s*)?=[^=]|location\.(assign|replace)\(|\bimport\(|new\s+(Shared)?Worker\(|document\.cookie|\beval\(|new\s+Function\(/;
   for (const f of jsFiles) {
-    assert.doesNotMatch(read(f), /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts/, `${f} uses a network API`);
+    assert.doesNotMatch(read(f), banned, `${f} uses a network, navigation or code-loading API`);
   }
 });
 
