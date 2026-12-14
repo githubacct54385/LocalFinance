@@ -18,6 +18,13 @@ export function fmtCompact(cents) {
   return '$' + Math.round(v);
 }
 
+/** Compact money for big projection axes: $750k, $1.2M. */
+export function fmtCompactBig(cents) {
+  const v = Math.abs(cents) / 100;
+  if (v >= 1e6) return '$' + (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
+  return fmtCompact(cents);
+}
+
 /** Random id. crypto.randomUUID only exists in secure contexts; getRandomValues works everywhere. */
 export function uuid() {
   const b = crypto.getRandomValues(new Uint8Array(16));

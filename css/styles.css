@@ -63,7 +63,7 @@ main { max-width: 820px; margin: 0 auto; padding: 8px 16px 24px; display: grid; 
 
 .tabs {
   position: sticky; top: 0; z-index: 5;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: var(--page); border-bottom: 1px solid var(--border);
   max-width: 820px; margin: 0 auto;
 }
@@ -196,3 +196,48 @@ dialog h2 { font-size: 17px; }
 .tag.invest { color: var(--s1); font-weight: 600; }
 
 .steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+
+/* plan: investment projections */
+.stack { display: grid; gap: 16px; }
+.form { display: grid; gap: 12px; }
+.form label, .holding label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.form input, .form select, .holding input, .holding select, select[data-pf], input[data-pf] { width: 100%; }
+input[type="number"], input[type="date"] {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; min-height: 44px; max-width: 100%;
+}
+.plan-grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.plan-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 599px) { .plan-grid3 { grid-template-columns: 1fr; } .plan-grid2 { grid-template-columns: 1fr; } }
+.months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+@media (min-width: 600px) { .months { grid-template-columns: repeat(6, 1fr); } }
+.months label { font-size: 11px; }
+.holding h2 { margin: 0; }
+.plan-acct { border-top: 1px solid var(--grid); padding: 14px 4px; cursor: pointer; }
+.plan-acct:hover { background: var(--chip); }
+.plan-acct .name { font-weight: 600; }
+.plan-acct .bal { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.alloc { grid-column: 1 / -1; width: 100%; height: 8px; display: block; border-radius: 4px; overflow: hidden; }
+.alloc-stock { fill: var(--s1); }
+.alloc-bond { fill: var(--s2); }
+.alloc-cash { fill: var(--baseline); }
+.legend .l-stock { background: var(--s1); }
+.legend .l-bond { background: var(--s2); }
+.legend .l-cash { background: var(--baseline); }
+.legend .l-median { background: var(--s1); }
+.legend .l-band2 { background: var(--s1); opacity: 0.5; }
+.legend .l-band1 { background: var(--s1); opacity: 0.2; }
+.legend .l-goal { background: var(--s2); }
+.legend { flex-wrap: wrap; }
+.chart .fan-band1 { fill: var(--s1); fill-opacity: 0.16; }
+.chart .fan-band2 { fill: var(--s1); fill-opacity: 0.30; }
+.chart .fan-median { fill: none; stroke: var(--s1); stroke-width: 2.5; }
+.chart .fan-goal { fill: none; stroke: var(--s2); stroke-width: 2; stroke-dasharray: 6 4; }
+.seg { display: inline-flex; gap: 4px; }
+.big { font-size: 34px; font-weight: 700; line-height: 1.1; }
+.kpi .hint { margin: 0; }
+.kpi .value.small { font-size: clamp(14px, 3.6vw, 19px); }
+.meter { width: 100%; height: 12px; display: block; margin: 10px 0; }
+.bars .bar-bg { fill: var(--bar-bg); }
+input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent); }
+.banner b { color: var(--ink); }

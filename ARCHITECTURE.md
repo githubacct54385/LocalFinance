@@ -34,8 +34,11 @@ rule or detection improvement applies retroactively to everything you have alrea
 | `js/categories.js` | Merchant normalization, keyword and user rules | yes |
 | `js/analysis.js` | Classify rows; monthly, category, and merchant summaries | yes |
 | `js/recurring.js` | Detect subscriptions, bills, income, and recurring investing | yes |
+| `js/plan.js` | Investment plan model: accounts, holdings, assumptions, validation of stored or imported plans | yes |
+| `js/projection.js` | Monte Carlo and steady-return projection engine (seeded, so results are repeatable) | yes |
 | `js/store.js` | IndexedDB persistence, backup and restore, memory fallback | no (IndexedDB) |
 | `js/charts.js` | Hand-written SVG charts | no (returns markup) |
+| `js/plan-view.js` | The Plan tab: accounts editor, projection, assumptions | no |
 | `js/app.js` | Views, events, dialogs | no |
 
 Everything except `store.js`, `charts.js`, and `app.js` is pure functions over plain objects, which is
@@ -49,6 +52,15 @@ transaction  { id, accountId, date 'YYYY-MM-DD', description, amount (cents, sig
                checkNo, status: 'posted' | 'pending', key (dedupe key),
                category (only if set by hand, else null), note }
 meta         { key: 'rules', value: [{ match, category, mode? }] }
+meta         { key: 'plan',  value: plan }   // see below
+```
+
+```
+plan     { v, birthYear, retireAge, inflationPct, withdrawalPct, goal { type, amount, income },
+           assumptions { stockMu, stockSd, bondMu, bondSd, corr },
+           accounts [{ id, name, type, asOf, growthPct,
+                       holdings [{ id, name, kind: stock|bond|mm|cash, balance (cents), expenseRatio %,
+                                   yieldPct, contrib [12 monthly amounts in cents] }] }] }
 ```
 
 Money is stored as integer cents to avoid floating point errors. Sign convention is the bank's:
@@ -114,6 +126,21 @@ becomes `NETFLIX COM CA`). Rules created in the Review screen match the **first 
 merchant as a whole-word prefix, so one choice covers a merchant's variants without capturing
 look-alikes. The Review screen groups uncategorized rows the same way, which turns hundreds of
 transactions into a short merchant checklist.
+
+## Investment projections (Plan tab)
+
+Balances are typed in by hand and kept in the `meta` store (key `plan`), included in backups, and sanitized by
+`normalizePlan` on load and on restore because a backup file is outside input. No prices, rates, or other data are fetched.
+
+`projection.js` plays out 1,000 paths month by month. Stock and bond funds grow by a lognormal factor whose average equals
+the expected annual return, less the expense ratio, with a stock/bond correlation. Money market and cash holdings grow at
+their own yield with no randomness. Contributions use the 12 monthly amounts you enter, rise by the account's yearly increase,
+and stop at retirement. A seeded generator makes the same inputs give the same chart. Percentiles per year (10, 25, 50, 75, 90)
+drive the fan chart; "chance of goal" is the share of paths at or above the goal, which is in today's dollars and grows with
+inflation in future dollars. Tests check the zero-volatility case against the closed-form compound interest formula.
+
+**The output is a range of estimates from assumptions the user can change. It is not a forecast and not financial advice**,
+and every Plan screen says so.
 
 ## Privacy enforcement
 
