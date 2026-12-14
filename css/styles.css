@@ -201,6 +201,8 @@ dialog h2 { font-size: 17px; }
 .stack { display: grid; gap: 16px; }
 .form { display: grid; gap: 12px; }
 .form label, .holding label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.form label.check, .holding label.check { display: flex; align-items: center; gap: 8px; }
+.form label.check input, .holding label.check input { width: auto; }
 .form input, .form select, .holding input, .holding select, select[data-pf], input[data-pf] { width: 100%; }
 input[type="number"], input[type="date"] {
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
@@ -232,6 +234,7 @@ input[type="number"], input[type="date"] {
 .chart .fan-band1 { fill: var(--s1); fill-opacity: 0.16; }
 .chart .fan-band2 { fill: var(--s1); fill-opacity: 0.30; }
 .chart .fan-median { fill: none; stroke: var(--s1); stroke-width: 2.5; }
+.chart .fan-retire { stroke: var(--muted, #888); stroke-width: 1; stroke-dasharray: 2 3; }
 .chart .fan-goal { fill: none; stroke: var(--s2); stroke-width: 2; stroke-dasharray: 6 4; }
 .seg { display: inline-flex; gap: 4px; }
 .big { font-size: 34px; font-weight: 700; line-height: 1.1; }

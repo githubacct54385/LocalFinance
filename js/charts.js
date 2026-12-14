@@ -66,15 +66,16 @@ export function barList(items, { sub = false } = {}) {
 
 /**
  * Fan chart for a projection: a median line with a middle-half band and an 80% band.
- * rows[y] = [10th, 25th, median, 75th, 90th] in cents, goal[y] = goal line in cents, age0 = age at year 0.
+ * rows[y] = [10th, 25th, median, 75th, 90th] in cents, goal[y] = goal line in cents (optional), age0 = age at year 0,
+ * retireAt = year index to mark with a vertical line (optional).
  */
-export function fanChart({ rows, goal, age0, W = 640 }) {
+export function fanChart({ rows, goal = null, age0, retireAt = null, W = 640 }) {
   const N = rows.length - 1;
   const H = 300;
   const pad = { l: 48, r: 14, t: 14, b: 42 };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
-  const max = niceMax(Math.max(rows[N][4], goal[N]) * 1.05);
+  const max = niceMax(Math.max(...rows.map((r) => r[4]), goal ? goal[N] : 0) * 1.05);
   const x = (i) => pad.l + (N ? i / N : 0) * iw;
   const y = (v) => pad.t + ih - Math.min(Math.max(v, 0) / max, 1) * ih;
   const f = (n) => n.toFixed(1);
@@ -94,7 +95,9 @@ export function fanChart({ rows, goal, age0, W = 640 }) {
   if (N % step) parts.push(`<text class="axis" x="${x(N)}" y="${H - 22}" text-anchor="middle">${age0 + N}</text>`);
   parts.push(`<text class="axis" x="${pad.l + iw / 2}" y="${H - 6}" text-anchor="middle">your age</text>`);
   parts.push(`<path class="fan-band1" d="${band(0, 4)}"/><path class="fan-band2" d="${band(1, 3)}"/>`);
-  parts.push(`<path class="fan-goal" d="${line((r, i) => goal[i])}"/><path class="fan-median" d="${line((r) => r[2])}"/>`);
+  if (goal) parts.push(`<path class="fan-goal" d="${line((r, i) => goal[i])}"/>`);
+  if (retireAt !== null && retireAt > 0 && retireAt < N) parts.push(`<line class="fan-retire" x1="${f(x(retireAt))}" x2="${f(x(retireAt))}" y1="${pad.t}" y2="${pad.t + ih}"/><text class="axis" x="${f(x(retireAt) + 4)}" y="${pad.t + 10}">retire</text>`);
+  parts.push(`<path class="fan-median" d="${line((r) => r[2])}"/>`);
   parts.push(`<line class="baseline" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>`);
   const w = iw / Math.max(N, 1);
   rows.forEach((r, i) => {

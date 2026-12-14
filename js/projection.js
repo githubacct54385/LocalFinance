@@ -63,7 +63,7 @@ export function holdingsFor(plan, extraMonthly = 0) {
     const total = a.holdings.reduce((s, h) => s + h.balance, 0);
     const basis = a.costBasis == null ? total : a.costBasis;
     return a.holdings.map((h) => ({
-      kind: h.kind, balance: h.balance, er: h.expenseRatio / 100, yld: h.yieldPct / 100, contrib: h.contrib, growth: a.growthPct / 100,
+      acct: a.id, kind: h.kind, balance: h.balance, er: h.expenseRatio / 100, yld: h.yieldPct / 100, contrib: h.contrib, growth: a.growthPct / 100,
       bucket: TAX_BUCKET[a.type] ?? 'asis',
       basis: total ? basis * (h.balance / total) : basis / a.holdings.length,
     }));

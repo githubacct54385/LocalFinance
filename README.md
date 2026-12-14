@@ -110,7 +110,7 @@ in `sw.js` so installed copies update.
 - Supports Wells Fargo CSV layouts today. Other banks need a parser in `js/wf.js`'s style.
 - Restore replaces rather than merges. A merge-by-key restore would make two-way use safer.
 - No sync between devices, by design: it would need a server or cloud account.
-- Plan tab ideas: a withdrawal phase (does the money last), a glide path toward bonds, and other income such as Social Security.
+- Plan tab, Retirement sub-tab (phase 3): retirement spending, other income (Social Security, pension), a glide path from stocks to bonds, and the estimated chance the money lasts. Estimates, not financial advice.
 - Ideas: optional passcode lock with on-device encryption, split transactions, budgets and goals.
 
 ## License
