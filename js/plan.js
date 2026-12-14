@@ -33,6 +33,15 @@ const LIMIT_KEYS = ['ira', 'iraCatch50', 'k401', 'k401Catch50', 'k401Catch6063']
 export const IRA_TYPES = ['Roth IRA', 'Traditional IRA'];
 export const K401_TYPES = ['401(k)', 'Roth 401(k)'];
 
+/** Phase 3 defaults: retirement spending, other income, and a glide path. See retirement.js for the math. */
+export const MAX_INCOME = 10;
+export const DEFAULT_RETIREMENT = { spending: 4000000, endAge: 95 }; // $40,000 a year in today's dollars, to age 95
+export const DEFAULT_GLIDE = { enabled: false, fromAge: 50, toAge: 65, startStockPct: null, endStockPct: 50 };
+
+export function newIncome() {
+  return { id: '', name: '', amount: 0, startAge: 67, cola: true };
+}
+
 export const MAX_HISTORY = 2000;
 export const MAX_BASELINE_YEARS = 61;
 
@@ -58,7 +67,7 @@ export function newAccount(type = 'Taxable brokerage') {
 
 export function defaultPlan(now = new Date()) {
   return {
-    v: 2,
+    v: 3,
     birthYear: now.getFullYear() - 35,
     retireAge: 65,
     inflationPct: 2.5,
@@ -69,6 +78,9 @@ export function defaultPlan(now = new Date()) {
     tax: { ...DEFAULT_TAX },
     limits: DEFAULT_LIMITS.map((l) => ({ ...l })),
     history: [], // { acct, date 'YYYY-MM-DD', balance (cents) }: each balance you entered, kept for the progress chart
+    retirement: { ...DEFAULT_RETIREMENT }, // spending is cents a year in today's dollars
+    income: [], // other income in retirement: { id, name, amount (cents a year, today's dollars), startAge, cola }
+    glide: { ...DEFAULT_GLIDE }, // stock share of stocks+bonds shifts from startStockPct (null = what you hold now) to endStockPct
     baseline: null, // { date, age, start, rows: [[10th, 25th, median, 75th, 90th] nominal cents, per year] }
   };
 }
@@ -122,10 +134,14 @@ export function normalizePlan(raw, now = new Date()) {
   if (!raw || typeof raw !== 'object') return base;
   const a = raw.assumptions ?? {};
   const g = raw.goal ?? {};
+  const r = raw.retirement ?? {};
+  const gl = raw.glide ?? {};
+  const retireAge = Math.round(clamp(raw.retireAge, 30, 90, base.retireAge));
+  const fromAge = Math.round(clamp(gl.fromAge, 18, 110, DEFAULT_GLIDE.fromAge));
   return {
-    v: 2,
+    v: 3,
     birthYear: Math.round(clamp(raw.birthYear, 1900, now.getFullYear(), base.birthYear)),
-    retireAge: Math.round(clamp(raw.retireAge, 30, 90, base.retireAge)),
+    retireAge,
     inflationPct: clamp(raw.inflationPct, 0, 15, base.inflationPct),
     withdrawalPct: clamp(raw.withdrawalPct, 1, 15, base.withdrawalPct),
     goal: {
@@ -158,6 +174,24 @@ export function normalizePlan(raw, now = new Date()) {
     history: (Array.isArray(raw.history) ? raw.history : []).slice(-MAX_HISTORY)
       .filter((e) => typeof e?.acct === 'string' && isoDate(e.date))
       .map((e) => ({ acct: e.acct.slice(0, 40), date: e.date, balance: cents(e.balance) })),
+    retirement: {
+      spending: cents(r.spending ?? DEFAULT_RETIREMENT.spending),
+      endAge: Math.round(clamp(r.endAge, 60, 110, DEFAULT_RETIREMENT.endAge)),
+    },
+    income: (Array.isArray(raw.income) ? raw.income : []).slice(0, MAX_INCOME).map((x, i) => ({
+      id: str(x?.id, 40) || `i${i}`,
+      name: str(x?.name, 80),
+      amount: cents(x?.amount),
+      startAge: Math.round(clamp(x?.startAge, 40, 100, 67)),
+      cola: x?.cola !== false,
+    })),
+    glide: {
+      enabled: gl.enabled === true,
+      fromAge,
+      toAge: Math.round(clamp(gl.toAge, fromAge, 110, Math.max(fromAge, retireAge))),
+      startStockPct: gl.startStockPct == null || gl.startStockPct === '' ? null : Math.round(clamp(gl.startStockPct, 0, 100, 0)),
+      endStockPct: Math.round(clamp(gl.endStockPct, 0, 100, DEFAULT_GLIDE.endStockPct)),
+    },
     baseline: normalizeBaseline(raw.baseline),
   };
 }

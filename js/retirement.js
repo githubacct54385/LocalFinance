@@ -1,0 +1,230 @@
+// Retirement phase of the projection: a glide path toward bonds, other income (Social Security, a pension),
+// and withdrawals, run as one Monte Carlo over your whole life from today to your planning age.
+// Pure functions, no DOM.
+//
+// ESTIMATES, NOT ADVICE. This answers "how likely is the money to last", using assumptions you can see and
+// change. It is a model, not a forecast.
+//
+// Model, per month, on top of projection.js (same returns, same fees, same random numbers):
+//  - Until retirement: contributions land at the end of each month, exactly as in the accumulation projection.
+//    With the glide path off and no withdrawals, the balance at retirement equals projection.js's.
+//  - Glide path: once a year, from the glide's start age, each account's stock and bond money is rebalanced
+//    to the stock share for that age, moving in a straight line to the end share and holding there after.
+//    Cash and money market holdings are left alone. An account with only stock funds gets a bond
+//    sleeve (and the reverse) so it has somewhere to move to. Rebalancing is assumed to cost no tax.
+//  - Retirement spending is in today's dollars and rises with inflation. Other income is in today's dollars:
+//    "adjusts with inflation" rises every year from today, otherwise it is fixed at the amount it was worth
+//    in dollars at the age it starts. The portfolio pays spending minus other income, if positive, taken
+//    from every holding in proportion to its balance. Taxes are not taken out: enter spending as the amount
+//    you need to withdraw, before tax.
+//  - Money runs out the first month the portfolio cannot cover that month's need. Later months stay at zero.
+
+import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
+import { stockShare } from './plan.js';
+
+const monthlyRate = (annual) => (1 + annual) ** (1 / 12);
+export const MAX_PLAN_YEARS = 80;
+
+/** What other income is worth per year, in nominal dollars, when you are `atAge` (0 before it starts). */
+export function incomeNominal(item, plan, age, atAge) {
+  if (atAge < item.startAge) return 0;
+  const infl = 1 + plan.inflationPct / 100;
+  const yearsFromNow = (a) => a - age;
+  return item.cola
+    ? item.amount * infl ** yearsFromNow(atAge)
+    : item.amount * infl ** yearsFromNow(item.startAge);
+}
+
+/** Target stock share (0 to 1) at an age, or null when the glide path does nothing yet. */
+export function glideShare(plan, atAge, startShare) {
+  const g = plan.glide;
+  if (!g.enabled || atAge < g.fromAge) return null;
+  const s0 = g.startStockPct == null ? startShare : g.startStockPct / 100;
+  if (s0 == null) return null;
+  const s1 = g.endStockPct / 100;
+  if (atAge >= g.toAge || g.toAge <= g.fromAge) return s1;
+  return s0 + (s1 - s0) * ((atAge - g.fromAge) / (g.toAge - g.fromAge));
+}
+
+/**
+ * The holdings the lifetime run uses. With the glide path on, accounts that hold only stock funds (or
+ * only bond funds) get an empty fund of the other kind with the account's average expense ratio.
+ */
+function lifeHoldings(plan) {
+  const hs = holdingsFor(plan);
+  if (!plan.glide.enabled) return hs;
+  const extra = [];
+  for (const id of new Set(hs.map((h) => h.acct))) {
+    const mk = hs.filter((h) => h.acct === id && (h.kind === 'stock' || h.kind === 'bond'));
+    if (!mk.length) continue;
+    const er = mk.reduce((s, h) => s + h.er, 0) / mk.length;
+    for (const kind of ['stock', 'bond']) {
+      if (!mk.some((h) => h.kind === kind)) {
+        extra.push({ ...mk[0], kind, balance: 0, er, yld: 0, contrib: Array(12).fill(0), basis: 0 });
+      }
+    }
+  }
+  return hs.concat(extra);
+}
+
+/**
+ * Run the whole life: contributions to retirement, then withdrawals to the planning age.
+ * @returns {{ok:false, reason:string} | {ok:true, years:number, accYears:number, paths:number, byYear:Float64Array[],
+ *   percentiles:number[][], success:number, depletedAge:(number|null)[], start:number}}
+ *   byYear[y][p]: nominal value of path p after y years (0 once the money has run out).
+ *   success: share of paths that paid every month through the planning age.
+ *   depletedAge[p]: the age at which path p ran out, or null.
+ */
+export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, spending = plan.retirement.spending } = {}) {
+  const endAge = plan.retirement.endAge;
+  if (!plan.accounts.some((a) => a.holdings.length)) return { ok: false, reason: 'no-accounts' };
+  if (!(endAge > plan.retireAge)) return { ok: false, reason: 'end-before-retire' };
+  const years = Math.min(MAX_PLAN_YEARS, endAge - age);
+  const accYears = Math.max(0, Math.min(years, plan.retireAge - age));
+  const drawYears = years - accYears;
+  if (!(drawYears >= 1)) return { ok: false, reason: 'end-before-retire' };
+
+  const hs = lifeHoldings(plan);
+  const nh = hs.length;
+  const accNormals = accYears ? normals(paths, accYears * 12, seed) : null;
+  const drawNormals = normals(paths, drawYears * 12, seed + 7919);
+
+  const sS = plan.assumptions.stockSd / 100 / Math.sqrt(12);
+  const sB = plan.assumptions.bondSd / 100 / Math.sqrt(12);
+  const rho = plan.assumptions.corr;
+  const rest = Math.sqrt(1 - rho * rho);
+  const eS = monthlyRate(plan.assumptions.stockMu / 100);
+  const eB = monthlyRate(plan.assumptions.bondMu / 100);
+  const net = hs.map((h) => (h.kind === 'stock' || h.kind === 'bond' ? (1 - h.er) ** (1 / 12) : monthlyRate(h.yld)));
+  const growthPow = hs.map((h) => Array.from({ length: Math.max(accYears, 1) }, (_, y) => (1 + h.growth) ** y));
+  const infl = 1 + plan.inflationPct / 100;
+
+  // Monthly need from the portfolio, in nominal dollars, for every retirement month. The same on every path.
+  const need = new Float64Array(drawYears * 12);
+  for (let k = 0; k < need.length; k++) {
+    const t = (accYears * 12 + k) / 12; // years from now at the start of this month
+    let n = (spending * infl ** t) / 12;
+    for (const it of plan.income) n -= incomeNominal(it, plan, age, age + t + 1e-9) / 12;
+    need[k] = Math.max(0, n);
+  }
+
+  // Groups for the yearly glide-path rebalance.
+  const startShare = (() => { const s = stockShare(plan); return s == null ? null : s / 100; })();
+  const groups = [...new Set(hs.map((h) => h.acct))].map((id) => {
+    const idx = hs.map((h, i) => (h.acct === id ? i : -1)).filter((i) => i >= 0);
+    return { stock: idx.filter((i) => hs[i].kind === 'stock'), bond: idx.filter((i) => hs[i].kind === 'bond') };
+  }).filter((g) => g.stock.length && g.bond.length);
+
+  const bal = new Float64Array(nh);
+  const byYear = Array.from({ length: years + 1 }, () => new Float64Array(paths));
+  const depletedAge = new Array(paths).fill(null);
+  const start = hs.reduce((s, h) => s + h.balance, 0);
+  byYear[0].fill(start);
+  let survived = 0;
+
+  const setSum = (idx, target) => {
+    const cur = idx.reduce((s, i) => s + bal[i], 0);
+    if (cur > 0) idx.forEach((i) => { bal[i] *= target / cur; });
+    else idx.forEach((i) => { bal[i] = target / idx.length; });
+  };
+
+  for (let p = 0; p < paths; p++) {
+    for (let i = 0; i < nh; i++) bal[i] = hs[i].balance;
+    let dead = false;
+    for (let y = 0; y < years; y++) {
+      const accumulating = y < accYears;
+      for (let m = 0; m < 12 && !dead; m++) {
+        let z1; let zb;
+        if (accumulating) { const k = p * accYears * 12 + y * 12 + m; z1 = accNormals.zs[k]; zb = accNormals.zb[k]; }
+        else { const k = p * drawYears * 12 + (y - accYears) * 12 + m; z1 = drawNormals.zs[k]; zb = drawNormals.zb[k]; }
+        const z2 = rho * z1 + rest * zb;
+        const fS = eS * Math.exp(sS * z1 - 0.5 * sS * sS);
+        const fB = eB * Math.exp(sB * z2 - 0.5 * sB * sB);
+        let total = 0;
+        for (let i = 0; i < nh; i++) {
+          const h = hs[i];
+          const f = h.kind === 'stock' ? fS * net[i] : h.kind === 'bond' ? fB * net[i] : net[i];
+          bal[i] = bal[i] * f + (accumulating ? h.contrib[(startMonth + m) % 12] * growthPow[i][y] : 0);
+          total += bal[i];
+        }
+        if (!accumulating) {
+          const n = need[(y - accYears) * 12 + m];
+          if (total < n - 1e-6) {
+            dead = true;
+            depletedAge[p] = age + (y * 12 + m + 1) / 12;
+            bal.fill(0);
+          } else if (n > 0) {
+            const keep = 1 - n / total;
+            for (let i = 0; i < nh; i++) bal[i] *= keep;
+          }
+        }
+      }
+      // Yearly rebalance toward the glide path, at the age you reach at the end of this year.
+      if (!dead && groups.length) {
+        const s = glideShare(plan, age + y + 1, startShare);
+        if (s !== null) {
+          for (const g of groups) {
+            const idx = g.stock.concat(g.bond);
+            const m = idx.reduce((t, i) => t + bal[i], 0);
+            setSum(g.stock, m * s);
+            setSum(g.bond, m * (1 - s));
+          }
+        }
+      }
+      let t = 0;
+      for (let i = 0; i < nh; i++) t += bal[i];
+      byYear[y + 1][p] = dead ? 0 : t;
+    }
+    if (!dead) survived++;
+  }
+  const percentiles = byYear.map((arr) => {
+    const s = Float64Array.from(arr).sort();
+    return PERCENTILES.map((q) => s[Math.floor(q * (paths - 1))]);
+  });
+  return { ok: true, years, accYears, paths, byYear, percentiles, success: survived / paths, depletedAge, start };
+}
+
+/**
+ * Plain-number summary for the screen: what retirement costs in the first year and what covers it,
+ * all in today's dollars, plus the age by which the unluckiest 10% and the median failed path run out.
+ */
+export function retirementSummary(plan, sim, age) {
+  const infl = 1 + plan.inflationPct / 100;
+  const retire = plan.retireAge;
+  const yrsTo = Math.max(0, retire - age);
+  const real = (nominal) => nominal / infl ** yrsTo;
+  const income = plan.income.map((it) => ({ id: it.id, name: it.name, startAge: it.startAge, today: real(incomeNominal(it, plan, age, retire)) }));
+  const spending = plan.retirement.spending;
+  const otherIncome = income.reduce((s, x) => s + x.today, 0);
+  const fromPortfolio = Math.max(0, spending - otherIncome);
+  const medianAtRetire = sim.percentiles[sim.accYears][2];
+  const medianToday = real(medianAtRetire);
+  const failed = sim.depletedAge.filter((a) => a !== null).sort((a, b) => a - b);
+  const share = (q) => { // age at which the q-th share of ALL paths has run out, or null if fewer than that fail
+    const k = Math.ceil(q * sim.paths) - 1;
+    return k < failed.length ? failed[k] : null;
+  };
+  return {
+    spending, income, otherIncome, fromPortfolio, medianToday,
+    withdrawalRate: medianToday > 0 ? fromPortfolio / medianToday : null,
+    ranOutBy: { tenth: share(0.1), half: share(0.5) },
+    firstFailure: failed.length ? failed[0] : null,
+  };
+}
+
+/**
+ * The most you can spend (today's dollars a year) and still have at least `chance` of the money
+ * lasting, found by bisection on the same random numbers. Returns cents a year, rounded down to $100.
+ */
+export function sustainableSpending(plan, opts, chance = 0.9) {
+  const ok = (s) => { const r = lifecycle(plan, { ...opts, spending: s }); return r.ok && r.success >= chance; };
+  const covered = plan.income.reduce((s, it) => s + it.amount, 0);
+  let lo = 0;
+  let hi = Math.max(plan.retirement.spending * 4, covered * 2, 20000000);
+  if (!ok(0)) return 0;
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) / 2;
+    if (ok(mid)) lo = mid; else hi = mid;
+  }
+  return Math.floor(lo / 10000) * 10000;
+}

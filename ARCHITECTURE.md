@@ -188,3 +188,7 @@ installable to the iOS Home Screen.
 - **No sync.** Each device keeps its own copy. Sync would need a server or a cloud account, which this project avoids on purpose.
 - **Wells Fargo layouts only.** The parser is isolated in `wf.js`, so other banks need only another parser.
 - **No AI categorization.** It would send transactions to a server, which breaks the local-only guarantee.
+
+## Plan phase 3: retirement
+
+`js/retirement.js` runs one Monte Carlo from today to the plan-until age: contributions until retirement (same random numbers as `projection.js`, so the balance at retirement matches when the glide path is off), then inflation-adjusted withdrawals less other income. A path runs out the first month it cannot cover the need. The glide path rebalances each account's stock and bond money yearly along a straight line. Plan data is v3 (`retirement`, `income`, `glide`); v2 plans and backups load with defaults. No network use. Withdrawals are before tax; rebalancing is assumed tax-free.

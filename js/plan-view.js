@@ -9,9 +9,10 @@ import {
   newAccount, newHolding, normalizePlan, accountBalance, accountYearly, holdingYearly,
   planBalance, planYearly, allocation, ageNow, goalTarget,
   BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
-  applyWhatIf, stockShare, limitChecks,
+  applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
+import { lifecycle, retirementSummary, sustainableSpending } from './retirement.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const money = (c) => fmtMoney(c, { whole: true });
@@ -28,7 +29,7 @@ export const DISCLAIMER = '<b>Estimates, not financial advice.</b> These are sim
  *   getInvesting(): active recurring investing rows from the bank data   rerender(), toast(msg), askConfirm(msg, label)
  */
 export function createPlanUi(deps) {
-  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null };
+  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null };
   const plan = () => deps.getPlan();
   const save = (p) => deps.savePlan(p);
 
@@ -305,6 +306,95 @@ export function createPlanUi(deps) {
       <div class="banner warn">${DISCLAIMER}</div>`;
   }
 
+
+  /* ---------- retirement: spending, other income, glide path ---------- */
+
+  const sigOf = (p) => JSON.stringify({ ...p, baseline: null, history: null });
+
+  function retirementView() {
+    const p = plan();
+    const now = new Date();
+    const age = ageNow(p, now);
+    const g = p.glide;
+    const share = stockShare(p);
+    const incomeRows = p.income.map((it, i) => `<div class="card holding form">
+        <div class="row between"><h2>${esc(it.name || 'Income ' + (i + 1))}</h2><button class="btn secondary small" data-action="plan-income-del" data-i="${i}">Remove</button></div>
+        <div class="plan-grid3">
+          <label>Name<input type="text" data-pf="income.${i}.name" value="${esc(it.name)}" maxlength="80" autocomplete="off" placeholder="Social Security"></label>
+          <label>Per year, today's $<input type="number" min="0" step="500" inputmode="decimal" data-pf="income.${i}.amount" data-dollars="1" value="${it.amount / 100}"></label>
+          <label>Starts at age<input type="number" min="40" max="100" step="1" inputmode="numeric" data-pf="income.${i}.startAge" value="${it.startAge}"></label></div>
+        <label class="check"><input type="checkbox" data-pf="income.${i}.cola"${it.cola ? ' checked' : ''}> Rises with inflation (like Social Security)</label>
+        <p class="hint">${it.cola ? 'Keeps its buying power: it is worth the same in today\'s dollars every year.' : `Fixed in dollars from the day it starts, so inflation erodes it. It is the amount shown, in today's dollars, as of age ${it.startAge}.`}</p></div>`).join('');
+    const setup = `<section class="card form"><h2>Retirement spending</h2>
+        <div class="plan-grid3">
+          <label>Spend per year, today's $<input type="number" min="0" step="1000" inputmode="decimal" data-pf="retirement.spending" data-dollars="1" value="${p.retirement.spending / 100}"></label>
+          <label>Retire at age<input type="number" min="30" max="90" step="1" inputmode="numeric" data-pf="retireAge" value="${p.retireAge}"></label>
+          <label>Plan until age<input type="number" min="60" max="110" step="1" inputmode="numeric" data-pf="retirement.endAge" value="${p.retirement.endAge}"></label></div>
+        <p class="hint">Spending rises with inflation (${p.inflationPct}% a year) and is taken from your investments as the amount you withdraw, before any tax. If you think of spending as after-tax, raise it by roughly your tax rate. Planning to a later age is safer: nobody knows how long retirement lasts.
+          ${p.goal.type === 'income' ? ` Your goal income is ${money(p.goal.income)} a year.` : ''}
+          <button class="btn secondary small" data-action="plan-spend-from-goal"${p.goal.type === 'income' ? '' : ' disabled'}>Use my goal income</button></p></section>
+      <section class="card"><div class="row between"><h2>Other income</h2><button class="btn small" data-action="plan-income-add"${p.income.length >= MAX_INCOME ? ' disabled' : ''}>+ Add income</button></div>
+        <p class="hint">${p.income.length ? 'Other income lowers what your investments must pay.' : 'Social Security, a pension, or part-time work. Type in the estimate from your own statement, in today\'s dollars. Nothing is looked up for you.'}</p>${incomeRows}</section>
+      <section class="card form"><h2>Glide path: shift toward bonds over time</h2>
+        <label class="check"><input type="checkbox" data-pf="glide.enabled"${g.enabled ? ' checked' : ''}> Move money from stocks to bonds as I get older</label>
+        ${g.enabled ? `<div class="plan-grid2">
+          <label>Start at age<input type="number" min="18" max="110" step="1" inputmode="numeric" data-pf="glide.fromAge" value="${g.fromAge}"></label>
+          <label>Reach the target by age<input type="number" min="18" max="110" step="1" inputmode="numeric" data-pf="glide.toAge" value="${g.toAge}"></label></div>
+          <div class="plan-grid2">
+          <label>Stocks at the start (% of stocks and bonds)<input type="number" min="0" max="100" step="5" inputmode="decimal" data-pf="glide.startStockPct" value="${g.startStockPct ?? ''}" placeholder="${share ?? ''} (what I hold now)"></label>
+          <label>Stocks at the end (%)<input type="number" min="0" max="100" step="5" inputmode="decimal" data-pf="glide.endStockPct" value="${g.endStockPct}"></label></div>
+          <p class="hint">Once a year, each account's stock and bond money is rebalanced to the share for your age, moving in a straight line and then holding at the end share. Cash and money market holdings are left alone, and rebalancing is assumed to cost no tax. Less stock usually means a narrower range of outcomes but a lower average.</p>
+          ${share === null ? '<p class="hint">Add a stock or bond fund to an account for this to do anything.</p>' : ''}` : '<p class="hint">Off: your stock and bond funds simply grow at their own rates, with no rebalancing.</p>'}
+        <div class="row"><button class="btn secondary" data-action="plan-reset-retirement">Reset retirement settings</button></div></section>`;
+    if (!hasAccounts(p)) return `<section class="card empty"><h2>Add an account first</h2><p>The retirement projection needs at least one account with a balance.</p><button class="btn" data-action="plan-sub" data-sub="accounts">Go to Accounts</button></section>${setup}`;
+    const opts = { age, startMonth: (now.getMonth() + 1) % 12 };
+    const sim = lifecycle(p, opts);
+    if (!sim.ok) {
+      const why = sim.reason === 'end-before-retire' ? `Your plan-until age (${p.retirement.endAge}) must be after your retirement age (${p.retireAge}).` : 'Check your ages.';
+      return `<section class="card empty"><h2>Check your ages</h2><p>${why}</p></section>${setup}<div class="banner warn">${DISCLAIMER}</div>`;
+    }
+    const sum = retirementSummary(p, sim, age);
+    const infl = p.inflationPct;
+    const real = ui.real;
+    const show = (v, y) => (real ? toToday(v, y, infl) : v);
+    const rows = sim.percentiles.map((row, y) => row.map((v) => show(v, y)));
+    const N = sim.years;
+    const chance = Math.round(sim.success * 100);
+    const tone = chance >= 85 ? ' pos' : chance < 60 ? ' neg' : '';
+    const atRetire = rows[sim.accYears];
+    const when = (a) => (a === null ? 'does not run out' : `runs out by about age ${Math.round(a)}`);
+    const tableYears = [...new Set([0, sim.accYears, ...Array.from({ length: Math.floor(N / 5) }, (_, i) => (i + 1) * 5), N])].sort((a, b) => a - b);
+    const sust = ui.sustain && ui.sustain.sig === sigOf(p) ? ui.sustain : null;
+    const incomeLines = sum.income.length ? sum.income.map((x) => `<li>${esc(x.name || 'Other income')}: ${x.today > 0 ? money(x.today) + ' a year' : `starts at ${x.startAge}, after you retire`}</li>`).join('') : '<li>No other income entered</li>';
+    return `${setup}
+      <section class="kpis four">
+        <div class="kpi"><div class="label">Chance the money lasts</div><div class="value${tone}">${chance}%</div><div class="hint">to age ${p.retirement.endAge}</div></div>
+        <div class="kpi"><div class="label">Typical at ${p.retireAge}</div><div class="value">${compact(atRetire[2])}</div><div class="hint">median, ${real ? "today's" : 'future'} dollars</div></div>
+        <div class="kpi"><div class="label">Investments must pay</div><div class="value">${money(sum.fromPortfolio)}</div><div class="hint">per year at ${p.retireAge}, today's $</div></div>
+        <div class="kpi"><div class="label">First-year withdrawal</div><div class="value">${sum.withdrawalRate === null ? '—' : (sum.withdrawalRate * 100).toFixed(1) + '%'}</div><div class="hint">of the typical balance</div></div></section>
+      <section class="card"><div class="row between"><h2>Your money through retirement</h2>
+          <span class="seg" role="group" aria-label="Dollar type">
+            <button class="btn small${real ? '' : ' secondary'}" data-action="plan-real" data-real="1" aria-pressed="${real}">Today's dollars</button>
+            <button class="btn small${real ? ' secondary' : ''}" data-action="plan-real" data-real="0" aria-pressed="${!real}">Future dollars</button></span></div>
+        <div class="legend"><span><i class="l-median"></i>Median</span><span><i class="l-band2"></i>Middle half</span><span><i class="l-band1"></i>80% of outcomes</span></div>
+        ${fanChart({ rows, age0: age, retireAt: sim.accYears, W: window.matchMedia('(max-width: 599px)').matches ? 360 : 640 })}
+        <p class="hint">Every simulated future starts with ${money(sim.start)} today, adds your contributions until ${p.retireAge}, then pays for ${money(p.retirement.spending)} a year of spending (today's dollars)${p.income.length ? ' less your other income' : ''}.
+          The paths that run out of money stay at zero, so the lower bands reach zero before the median does.
+          ${chance >= 100 ? 'No simulated future ran out.' : `In ${100 - chance}% of the futures the money ran out before ${p.retirement.endAge}; the unluckiest 10% ${when(sum.ranOutBy.tenth)}.`}</p>
+        <details><summary>View as table</summary><div class="scroll-x"><table class="t"><thead><tr><th>Age</th><th class="num">Low (10th)</th><th class="num">25th</th><th class="num">Median</th><th class="num">75th</th><th class="num">High (90th)</th></tr></thead><tbody>
+          ${tableYears.map((y) => `<tr><td>${age + y}${y === sim.accYears ? ' (retire)' : ''}</td>${rows[y].map((v) => `<td class="num">${money(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details></section>
+      <section class="card"><h2>What covers spending at ${p.retireAge}</h2>
+        <ul class="steps"><li>Spending: ${money(sum.spending)} a year (today's dollars)</li>${incomeLines}
+          <li><b>From your investments: ${money(sum.fromPortfolio)} a year</b></li></ul>
+        <p class="hint">Rule-of-thumb check: ${sum.withdrawalRate === null ? 'there is no typical balance to compare with.' : `taking ${(sum.withdrawalRate * 100).toFixed(1)}% of the typical balance in year one. Many planners treat about 4% as a starting point for a 30-year retirement, and less for a longer one. This is a rule of thumb, not a guarantee.`}
+          Other income that starts after you retire is not counted in this first year, but it is in the simulation.</p></section>
+      <section class="card"><h2>How much could you spend?</h2>
+        ${sust ? `<ul class="steps"><li>With a 90% chance the money lasts: about <b>${money(sust.s90)}</b> a year</li><li>With a 75% chance: about <b>${money(sust.s75)}</b> a year</li><li>With a 50% chance: about <b>${money(sust.s50)}</b> a year</li></ul>
+          <p class="hint">Today's dollars, rising with inflation, with the same assumptions and other income as above. Higher spending means a lower chance.</p>` : '<p class="hint">Find the yearly spending that gives a 90%, 75%, or 50% chance of the money lasting to your plan-until age.</p>'}
+        <button class="btn secondary" data-action="plan-sustain">${sust ? 'Recalculate' : 'Calculate'}</button></section>
+      <div class="banner warn">${DISCLAIMER} Retirement results also depend on how long you live, what you spend, taxes, health costs, and the order of good and bad years, none of which a model can know.</div>`;
+  }
+
   /* ---------- assumptions ---------- */
 
   function assumptionsView() {
@@ -349,9 +439,9 @@ export function createPlanUi(deps) {
 
   ui.render = () => {
     if (ui.editing) return editorView();
-    const tabs = [['accounts', 'Accounts'], ['projection', 'Projection'], ['progress', 'Progress'], ['assumptions', 'Assumptions']]
+    const tabs = [['accounts', 'Accounts'], ['projection', 'Projection'], ['retirement', 'Retirement'], ['progress', 'Progress'], ['assumptions', 'Assumptions']]
       .map(([k, l]) => `<button class="btn small${ui.sub === k ? '' : ' secondary'}" data-action="plan-sub" data-sub="${k}"${ui.sub === k ? ' aria-current="true"' : ''}>${l}</button>`).join('');
-    return `<div class="row">${tabs}</div>${{ accounts: accountsView, projection: projectionView, progress: progressView, assumptions: assumptionsView }[ui.sub]()}`;
+    return `<div class="row">${tabs}</div>${{ accounts: accountsView, projection: projectionView, retirement: retirementView, progress: progressView, assumptions: assumptionsView }[ui.sub]()}`;
   };
 
   /* ---------- events (return true when handled) ---------- */
@@ -367,7 +457,20 @@ export function createPlanUi(deps) {
     if (!act?.startsWith('plan-')) return false;
     const p = plan();
     if (act === 'plan-sub') { ui.sub = a.dataset.sub; deps.rerender(); return true; }
-    if (act === 'plan-real') { ui.real = a.dataset.real === '1'; document.querySelector('#proj-out').innerHTML = resultsView(); return true; }
+    if (act === 'plan-real') { ui.real = a.dataset.real === '1'; if (ui.sub === 'retirement') deps.rerender(); else document.querySelector('#proj-out').innerHTML = resultsView(); return true; }
+    if (act === 'plan-sustain') {
+      const now = new Date();
+      const o = { age: ageNow(p, now), startMonth: (now.getMonth() + 1) % 12 };
+      ui.sustain = { sig: sigOf(p), s90: sustainableSpending(p, o, 0.9), s75: sustainableSpending(p, o, 0.75), s50: sustainableSpending(p, o, 0.5) };
+      deps.rerender(); return true;
+    }
+    if (act === 'plan-income-add') { await save({ ...p, income: [...p.income, { ...newIncome(), id: uuid().slice(0, 12), name: p.income.length ? '' : 'Social Security' }] }); deps.rerender(); return true; }
+    if (act === 'plan-income-del') { await save({ ...p, income: p.income.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
+    if (act === 'plan-spend-from-goal') { await save({ ...p, retirement: { ...p.retirement, spending: p.goal.income } }); deps.rerender(); return true; }
+    if (act === 'plan-reset-retirement') {
+      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [] });
+      deps.toast('Retirement settings reset'); deps.rerender(); return true;
+    }
     const redrawResults = () => { document.querySelector('#proj-out').innerHTML = resultsView(); return true; };
     if (act === 'plan-tax') { ui.afterTax = a.dataset.tax === '1'; return redrawResults(); }
     if (act === 'plan-cmp-on') { ui.cmp = { retireAge: Math.min(90, p.retireAge + 3), extra: 200, stockPct: null, muDelta: 0 }; return redrawResults(); }
@@ -468,8 +571,8 @@ export function createPlanUi(deps) {
     }
     if (t.dataset.pf) {
       const next = JSON.parse(JSON.stringify(plan()));
-      const raw = t.tagName === 'SELECT' || t.type === 'text' ? t.value : readNum();
-      setPath(next, t.dataset.pf, t.dataset.dollars ? Math.round(raw * 100) : raw);
+      const raw = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' || t.type === 'text' ? t.value : t.value === '' && t.dataset.pf === 'glide.startStockPct' ? null : readNum();
+      setPath(next, t.dataset.pf, t.dataset.dollars && raw !== null ? Math.round(raw * 100) : raw);
       const clean = normalizePlan(next);
       await save(clean);
       deps.rerender();

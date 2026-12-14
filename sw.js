@@ -1,12 +1,12 @@
 // Offline cache for the app shell only. It never touches your data (that is in IndexedDB).
 // Bump VERSION whenever any cached file changes so installed copies pick up the update.
 
-const VERSION = 'lf-v11';
+const VERSION = 'lf-v12';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/analysis.js', './js/categories.js', './js/charts.js', './js/csv.js',
-  './js/import.js', './js/plan.js', './js/plan-view.js', './js/projection.js', './js/recurring.js', './js/store.js', './js/transfers.js', './js/util.js', './js/wf.js',
+  './js/import.js', './js/plan.js', './js/plan-view.js', './js/projection.js', './js/recurring.js', './js/retirement.js', './js/store.js', './js/transfers.js', './js/util.js', './js/wf.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
