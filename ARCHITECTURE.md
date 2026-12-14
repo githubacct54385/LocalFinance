@@ -56,9 +56,13 @@ meta         { key: 'plan',  value: plan }   // see below
 ```
 
 ```
-plan     { v, birthYear, retireAge, inflationPct, withdrawalPct, goal { type, amount, income },
+plan     { v: 2, birthYear, retireAge, inflationPct, withdrawalPct, goal { type, amount, income },
            assumptions { stockMu, stockSd, bondMu, bondSd, corr },
-           accounts [{ id, name, type, asOf, growthPct,
+           tax { retireRatePct, capGainsPct, dragPct },
+           limits [{ year, ira, iraCatch50, k401, k401Catch50, k401Catch6063 }]   // cents, editable per year
+           history [{ acct, date, balance }]   // one point per account per date, written when an account is saved
+           baseline { date, age, start, rows [per year: 10/25/50/75/90th percentile, nominal cents] } | null
+           accounts [{ id, name, type, asOf, growthPct, costBasis (cents | null),
                        holdings [{ id, name, kind: stock|bond|mm|cash, balance (cents), expenseRatio %,
                                    yieldPct, contrib [12 monthly amounts in cents] }] }] }
 ```
@@ -138,6 +142,19 @@ their own yield with no randomness. Contributions use the 12 monthly amounts you
 and stop at retirement. A seeded generator makes the same inputs give the same chart. Percentiles per year (10, 25, 50, 75, 90)
 drive the fan chart; "chance of goal" is the share of paths at or above the goal, which is in today's dollars and grows with
 inflation in future dollars. Tests check the zero-volatility case against the closed-form compound interest formula.
+
+Phase 2 adds four things, all pure functions in `plan.js` and `projection.js`:
+
+- **Progress**: the first projection is frozen as `baseline`. Each account save appends to `history`; `historyTotals`
+  sums the latest balance per account per date, and `progressStatus` places it against the baseline band, interpolated by date.
+- **What-if**: `applyWhatIf` returns a changed copy (retirement age, extra monthly amount, stock share, stock return shift).
+  The plan is never modified. The same random draws are used for both runs, so differences are due to the change, not noise.
+- **After tax**: each account type maps to a bucket (`TAX_BUCKET`): tax-free (Roth, HSA), pretax (Traditional, 401(k), taxed at
+  the retirement rate), taxable (gains above cost basis taxed at the capital gains rate, plus a yearly drag), or as is.
+  Simplified: no brackets, no state tax, no required withdrawals, no value for the upfront deduction.
+- **Limits**: `limitChecks` compares planned yearly contributions with the `limits` table for this and next year. IRAs are
+  pooled, 401(k) and Roth 401(k) are pooled, catch-ups depend on the age reached in that year. The seeded table holds the
+  IRS 2026 and 2027 numbers and must be updated each year.
 
 **The output is a range of estimates from assumptions the user can change. It is not a forecast and not financial advice**,
 and every Plan screen says so.

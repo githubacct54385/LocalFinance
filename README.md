@@ -49,7 +49,10 @@ The samples are generated, fake data (see [`scripts/make-samples.mjs`](scripts/m
 - **Plan**: type in investment accounts (Roth IRA, brokerage, and so on) with their holdings, expense ratios, yields,
   and irregular monthly contributions, then see a range of simulated outcomes, a chance of reaching a retirement goal,
   an inflation toggle, and every assumption it uses. Nothing connects to a brokerage and nothing is downloaded.
-  Projections are estimates, not financial advice.
+  Projections are estimates, not financial advice. The Plan tab also tracks your real balances against the range you
+  planned (Progress), compares one what-if change at a time, shows an after-tax view for Roth vs Traditional vs taxable
+  accounts, and warns when planned IRA or 401(k) contributions pass the IRS limit. The limits and tax rates are editable
+  tables on the Assumptions tab: check them against irs.gov each year.
 - **Backup and restore**, to move your data between devices (see below)
 - Works on desktop, tablet, and phone; installable as a Home Screen app; light and dark mode
 
@@ -107,7 +110,7 @@ in `sw.js` so installed copies update.
 - Supports Wells Fargo CSV layouts today. Other banks need a parser in `js/wf.js`'s style.
 - Restore replaces rather than merges. A merge-by-key restore would make two-way use safer.
 - No sync between devices, by design: it would need a server or cloud account.
-- Plan tab ideas: tracking real balances against past projections, what-if comparisons, after-tax views for Roth vs traditional, contribution limit warnings, and a withdrawal phase.
+- Plan tab ideas: a withdrawal phase (does the money last), a glide path toward bonds, and other income such as Social Security.
 - Ideas: optional passcode lock with on-device encryption, split transactions, budgets and goals.
 
 ## License

@@ -12,7 +12,7 @@
 //    yearly increase. They stop at retirement, which is where the simulation ends.
 // Money is integer cents in and out. The simulation itself runs in floating point.
 
-import { goalTarget } from './plan.js';
+import { goalTarget, TAX_BUCKET } from './plan.js';
 
 export const DEFAULT_PATHS = 1000;
 export const DEFAULT_SEED = 20261214;
@@ -29,11 +29,14 @@ export function mulberry32(seed) {
   };
 }
 
-const cache = { key: '', zs: null, zb: null };
-/** Two arrays of standard normal draws, paths x months, cached so dragging a slider is cheap. */
+const cache = new Map();
+/**
+ * Two arrays of standard normal draws, paths x months, cached so dragging a slider is cheap.
+ * A few sizes are kept, because a what-if with a different retirement age runs next to the baseline.
+ */
 export function normals(paths, months, seed) {
   const key = `${paths}|${months}|${seed}`;
-  if (cache.key === key) return cache;
+  if (cache.has(key)) return cache.get(key);
   const rnd = mulberry32(seed);
   const n = paths * months;
   const zs = new Float32Array(n);
@@ -44,17 +47,36 @@ export function normals(paths, months, seed) {
     zs[i] = r1 * Math.cos(2 * Math.PI * rnd());
     zb[i] = r2 * Math.cos(2 * Math.PI * rnd());
   }
-  cache.key = key; cache.zs = zs; cache.zb = zb;
-  return cache;
+  if (cache.size >= 4) cache.delete(cache.keys().next().value);
+  const out = { zs, zb };
+  cache.set(key, out);
+  return out;
 }
 
 /** Flatten a plan into the holdings the engine runs, optionally adding a what-if monthly amount. */
+/**
+ * Each holding also carries its tax bucket and its share of the account's cost basis (taxable accounts;
+ * with no cost basis entered, the basis is the balance, meaning no gains yet).
+ */
 export function holdingsFor(plan, extraMonthly = 0) {
-  const hs = plan.accounts.flatMap((a) => a.holdings.map((h) => ({
-    kind: h.kind, balance: h.balance, er: h.expenseRatio / 100, yld: h.yieldPct / 100, contrib: h.contrib, growth: a.growthPct / 100,
-  })));
-  if (extraMonthly > 0) hs.push({ kind: 'stock', balance: 0, er: 0.0005, yld: 0, contrib: Array(12).fill(Math.round(extraMonthly)), growth: 0 });
+  const hs = plan.accounts.flatMap((a) => {
+    const total = a.holdings.reduce((s, h) => s + h.balance, 0);
+    const basis = a.costBasis == null ? total : a.costBasis;
+    return a.holdings.map((h) => ({
+      kind: h.kind, balance: h.balance, er: h.expenseRatio / 100, yld: h.yieldPct / 100, contrib: h.contrib, growth: a.growthPct / 100,
+      bucket: TAX_BUCKET[a.type] ?? 'asis',
+      basis: total ? basis * (h.balance / total) : basis / a.holdings.length,
+    }));
+  });
+  if (extraMonthly > 0) hs.push({ kind: 'stock', balance: 0, er: 0.0005, yld: 0, contrib: Array(12).fill(Math.round(extraMonthly)), growth: 0, bucket: 'taxable', basis: 0 });
   return hs;
+}
+
+/** What a balance would be worth after the taxes due on withdrawal, for one holding. */
+export function afterTaxValue(bucket, bal, basis, tax) {
+  if (bucket === 'pretax') return bal * (1 - tax.retireRatePct / 100);
+  if (bucket === 'taxable') return bal - Math.max(0, bal - basis) * (tax.capGainsPct / 100);
+  return bal;
 }
 
 const isMarket = (h) => h.kind === 'stock' || h.kind === 'bond';
@@ -97,7 +119,7 @@ export function steadyPath(plan, { years, startMonth = 0, extraMonthly = 0 }) {
  * @returns {{years:number, paths:number, byYear:Float64Array[], percentiles:number[][], start:number}}
  *   byYear[y][p] is path p's nominal value after y years; percentiles[y] is [10th, 25th, median, 75th, 90th].
  */
-export function simulate(plan, { years, startMonth = 0, extraMonthly = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED } = {}) {
+export function simulate(plan, { years, startMonth = 0, extraMonthly = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, afterTax = false } = {}) {
   years = Math.max(0, Math.min(60, Math.floor(years)));
   const hs = holdingsFor(plan, extraMonthly);
   const { zs, zb } = normals(paths, years * 12 || 1, seed);
@@ -108,8 +130,21 @@ export function simulate(plan, { years, startMonth = 0, extraMonthly = 0, paths 
   const eS = monthlyRate(plan.assumptions.stockMu / 100);
   const eB = monthlyRate(plan.assumptions.bondMu / 100);
   // Per-holding monthly factor pieces that do not change by path.
-  const net = hs.map((h) => (h.kind === 'stock' ? (1 - h.er) ** (1 / 12) : h.kind === 'bond' ? (1 - h.er) ** (1 / 12) : monthlyRate(h.yld)));
-  const start = hs.reduce((s, h) => s + h.balance, 0);
+  // After-tax mode: taxable holdings lose a yearly tax drag (tax on dividends and interest along the way).
+  const tax = plan.tax;
+  const drag = (h) => (afterTax && h.bucket === 'taxable' ? (1 - tax.dragPct / 100) ** (1 / 12) : 1);
+  const net = hs.map((h) => (h.kind === 'stock' || h.kind === 'bond' ? (1 - h.er) ** (1 / 12) : monthlyRate(h.yld)) * drag(h));
+  const value = (h, b, basis) => (afterTax ? afterTaxValue(h.bucket, b, basis, tax) : b);
+  const start = hs.reduce((s, h) => s + value(h, h.balance, h.basis), 0);
+  // Cost basis grows by contributions only, the same on every path.
+  const basisByYear = hs.map((h) => {
+    const out = [h.basis];
+    let b = h.basis;
+    for (let y = 0; y < years; y++) { for (let m = 0; m < 12; m++) b += h.contrib[(startMonth + m) % 12] * (1 + h.growth) ** y; out.push(b); }
+    return out;
+  });
+  const bucketNames = Object.keys(BUCKET_ORDER);
+  const buckets = Object.fromEntries(bucketNames.map((k) => [k, { before: new Float64Array(paths), after: new Float64Array(paths), used: hs.some((h) => h.bucket === k) }]));
   const byYear = Array.from({ length: years + 1 }, () => new Float64Array(paths));
   byYear[0].fill(start);
   const bal = new Float64Array(hs.length);
@@ -131,16 +166,26 @@ export function simulate(plan, { years, startMonth = 0, extraMonthly = 0, paths 
         }
       }
       let t = 0;
-      for (let i = 0; i < hs.length; i++) t += bal[i];
+      for (let i = 0; i < hs.length; i++) t += value(hs[i], bal[i], basisByYear[i][y + 1]);
       byYear[y + 1][p] = t;
+    }
+    for (let i = 0; i < hs.length; i++) {
+      const bk = buckets[hs[i].bucket];
+      bk.before[p] += bal[i];
+      bk.after[p] += afterTaxValue(hs[i].bucket, bal[i], basisByYear[i][years], tax ?? { retireRatePct: 0, capGainsPct: 0 });
     }
   }
   const percentiles = byYear.map((arr) => {
     const s = Float64Array.from(arr).sort();
     return PERCENTILES.map((q) => s[Math.floor(q * (paths - 1))]);
   });
-  return { years, paths, byYear, percentiles, start };
+  const median = (arr) => Float64Array.from(arr).sort()[Math.floor(0.5 * (paths - 1))];
+  const bucketMedians = Object.fromEntries(bucketNames.filter((k) => buckets[k].used)
+    .map((k) => [k, { before: median(buckets[k].before), after: median(buckets[k].after) }]));
+  return { years, paths, byYear, percentiles, start, afterTax, bucketMedians };
 }
+
+const BUCKET_ORDER = { free: 0, pretax: 1, taxable: 2, asis: 3 };
 
 /** Convert a nominal value `year` years out into today's money. */
 export const toToday = (value, year, inflationPct) => value / (1 + inflationPct / 100) ** year;
@@ -163,11 +208,28 @@ export function goalOutcome(sim, plan, age) {
 }
 
 /** Everything the Plan screen shows, for one set of inputs. */
-export function project(plan, { age, startMonth = 0, extraMonthly = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED }) {
+export function project(plan, { age, startMonth = 0, extraMonthly = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, afterTax = false }) {
   const years = plan.retireAge - age;
   if (!(years >= 1)) return { ok: false, reason: 'retire-before-now' };
   if (!plan.accounts.some((a) => a.holdings.length)) return { ok: false, reason: 'no-accounts' };
-  const sim = simulate(plan, { years, startMonth, extraMonthly, paths, seed });
+  const sim = simulate(plan, { years, startMonth, extraMonthly, paths, seed, afterTax });
   const steady = steadyPath(plan, { years, startMonth, extraMonthly });
   return { ok: true, years, age, sim, steady, goal: goalOutcome(sim, plan, age) };
+}
+
+/**
+ * Freeze today's projection as the plan you compare real balances against: the five percentiles for
+ * each year, in nominal cents. Returns null when there is nothing to project.
+ */
+export function makeBaseline(plan, now = new Date(), { paths = DEFAULT_PATHS, seed = DEFAULT_SEED } = {}) {
+  const age = now.getFullYear() - plan.birthYear;
+  const r = project(plan, { age, startMonth: (now.getMonth() + 1) % 12, paths, seed });
+  if (!r.ok) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    age,
+    start: Math.round(r.sim.start),
+    rows: r.sim.percentiles.map((row) => row.map((v) => Math.round(v))),
+  };
 }

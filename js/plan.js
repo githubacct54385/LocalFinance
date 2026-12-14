@@ -3,7 +3,38 @@
 // Money is integer cents, like the rest of the app. Percentages are plain numbers (7 means 7%).
 
 export const KINDS = { stock: 'Stock fund', bond: 'Bond fund', mm: 'Money market fund', cash: 'Cash / savings' };
-export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'HSA', 'Other'];
+export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'Roth 401(k)', 'HSA', 'Other'];
+
+/**
+ * How each account type is treated in the after-tax view.
+ *  free: withdrawals assumed tax-free (Roth accounts; HSA used for medical costs)
+ *  pretax: every dollar is taxed at the retirement tax rate when withdrawn
+ *  taxable: gains above cost basis are taxed at the capital gains rate, plus a yearly tax drag
+ *  asis: counted as is, because the app cannot know
+ */
+export const TAX_BUCKET = {
+  'Roth IRA': 'free', 'Roth 401(k)': 'free', HSA: 'free',
+  'Traditional IRA': 'pretax', '401(k)': 'pretax',
+  'Taxable brokerage': 'taxable', Other: 'asis',
+};
+export const BUCKETS = { free: 'Tax-free (Roth, HSA)', pretax: 'Tax-deferred (Traditional IRA, 401(k))', taxable: 'Taxable brokerage', asis: 'Other' };
+export const DEFAULT_TAX = { retireRatePct: 15, capGainsPct: 15, dragPct: 0.3 };
+
+/**
+ * IRS contribution limits, in cents. Editable on the Assumptions tab, so a new year is one more row.
+ * Sources: IRS news releases for 2026 (401(k) $24,500, IRA $7,500) and 2027 (401(k) $25,500, IRA $7,500).
+ * catch50: extra allowed from the year you turn 50. catch6063: replaces catch50 in the years you turn 60 to 63.
+ */
+export const DEFAULT_LIMITS = [
+  { year: 2026, ira: 750000, iraCatch50: 110000, k401: 2450000, k401Catch50: 800000, k401Catch6063: 1125000 },
+  { year: 2027, ira: 750000, iraCatch50: 110000, k401: 2550000, k401Catch50: 850000, k401Catch6063: 1175000 },
+];
+const LIMIT_KEYS = ['ira', 'iraCatch50', 'k401', 'k401Catch50', 'k401Catch6063'];
+export const IRA_TYPES = ['Roth IRA', 'Traditional IRA'];
+export const K401_TYPES = ['401(k)', 'Roth 401(k)'];
+
+export const MAX_HISTORY = 2000;
+export const MAX_BASELINE_YEARS = 61;
 
 export const DEFAULT_ASSUMPTIONS = { stockMu: 7, stockSd: 16, bondMu: 4, bondSd: 6, corr: 0.2 };
 export const MAX_ACCOUNTS = 20;
@@ -22,12 +53,12 @@ export function newHolding(kind = 'stock') {
 }
 
 export function newAccount(type = 'Taxable brokerage') {
-  return { id: '', name: '', type, asOf: '', growthPct: 3, holdings: [newHolding()] };
+  return { id: '', name: '', type, asOf: '', growthPct: 3, costBasis: null, holdings: [newHolding()] };
 }
 
 export function defaultPlan(now = new Date()) {
   return {
-    v: 1,
+    v: 2,
     birthYear: now.getFullYear() - 35,
     retireAge: 65,
     inflationPct: 2.5,
@@ -35,7 +66,39 @@ export function defaultPlan(now = new Date()) {
     goal: { type: 'amount', amount: 100000000, income: 4000000 }, // $1,000,000 or $40,000 a year
     assumptions: { ...DEFAULT_ASSUMPTIONS },
     accounts: [],
+    tax: { ...DEFAULT_TAX },
+    limits: DEFAULT_LIMITS.map((l) => ({ ...l })),
+    history: [], // { acct, date 'YYYY-MM-DD', balance (cents) }: each balance you entered, kept for the progress chart
+    baseline: null, // { date, age, start, rows: [[10th, 25th, median, 75th, 90th] nominal cents, per year] }
   };
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const isoDate = (v) => (typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v)) ? v : '');
+
+function normalizeLimits(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_LIMITS.map((l) => ({ ...l }));
+  const seen = new Set();
+  const out = [];
+  for (const r of raw.slice(0, 50)) {
+    const year = Math.round(clamp(r?.year, 2000, 2100, NaN));
+    if (!Number.isFinite(year) || seen.has(year)) continue;
+    seen.add(year);
+    const row = { year };
+    for (const k of LIMIT_KEYS) row[k] = Math.round(clamp(r?.[k], 0, 100000000, 0));
+    out.push(row);
+  }
+  return out.sort((a, b) => a.year - b.year);
+}
+
+function normalizeBaseline(b) {
+  if (!b || typeof b !== 'object' || !isoDate(b.date) || !Array.isArray(b.rows) || !b.rows.length) return null;
+  const rows = b.rows.slice(0, MAX_BASELINE_YEARS).map((r) => {
+    const v = (Array.isArray(r) ? r : []).slice(0, 5).map((x) => cents(x));
+    while (v.length < 5) v.push(0);
+    return v.sort((x, y) => x - y);
+  });
+  return { date: b.date, age: Math.round(clamp(b.age, 0, 120, 0)), start: cents(b.start), rows };
 }
 
 function normalizeHolding(h, i) {
@@ -60,7 +123,7 @@ export function normalizePlan(raw, now = new Date()) {
   const a = raw.assumptions ?? {};
   const g = raw.goal ?? {};
   return {
-    v: 1,
+    v: 2,
     birthYear: Math.round(clamp(raw.birthYear, 1900, now.getFullYear(), base.birthYear)),
     retireAge: Math.round(clamp(raw.retireAge, 30, 90, base.retireAge)),
     inflationPct: clamp(raw.inflationPct, 0, 15, base.inflationPct),
@@ -81,10 +144,21 @@ export function normalizePlan(raw, now = new Date()) {
       id: str(x?.id, 40) || `a${i}`,
       name: str(x?.name, 80),
       type: ACCOUNT_TYPES.includes(x?.type) ? x.type : 'Other',
-      asOf: /^\d{4}-\d{2}-\d{2}$/.test(x?.asOf) ? x.asOf : '',
+      asOf: isoDate(x?.asOf),
       growthPct: clamp(x?.growthPct, 0, 30, 0),
+      costBasis: x?.costBasis == null || x.costBasis === '' ? null : cents(x.costBasis),
       holdings: (Array.isArray(x?.holdings) ? x.holdings : []).slice(0, MAX_HOLDINGS).map(normalizeHolding),
     })),
+    tax: {
+      retireRatePct: clamp(raw.tax?.retireRatePct, 0, 60, DEFAULT_TAX.retireRatePct),
+      capGainsPct: clamp(raw.tax?.capGainsPct, 0, 60, DEFAULT_TAX.capGainsPct),
+      dragPct: clamp(raw.tax?.dragPct, 0, 5, DEFAULT_TAX.dragPct),
+    },
+    limits: normalizeLimits(raw.limits),
+    history: (Array.isArray(raw.history) ? raw.history : []).slice(-MAX_HISTORY)
+      .filter((e) => typeof e?.acct === 'string' && isoDate(e.date))
+      .map((e) => ({ acct: e.acct.slice(0, 40), date: e.date, balance: cents(e.balance) })),
+    baseline: normalizeBaseline(raw.baseline),
   };
 }
 
@@ -107,4 +181,138 @@ export const ageNow = (plan, now = new Date()) => now.getFullYear() - plan.birth
 /** Dollars (cents) the goal asks for, in today's money. An income goal is divided by the withdrawal rate. */
 export function goalTarget(plan) {
   return plan.goal.type === 'income' ? Math.round(plan.goal.income / (plan.withdrawalPct / 100)) : plan.goal.amount;
+}
+
+/* ---------- balance history and progress ---------- */
+
+/**
+ * Record an account's balance on a date. One entry per account per date: a second update on the
+ * same day replaces the first. Returns a new history array, oldest first, capped at MAX_HISTORY.
+ */
+export function recordBalance(history, acct, date, balance) {
+  const next = history.filter((e) => !(e.acct === acct && e.date === date));
+  next.push({ acct, date, balance: cents(balance) });
+  next.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return next.slice(-MAX_HISTORY);
+}
+
+/**
+ * Total invested on each date that has an entry: every current account counts with its latest
+ * balance on or before that date (or 0 before its first entry). Accounts you deleted are left out.
+ */
+export function historyTotals(plan) {
+  const ids = new Set(plan.accounts.map((a) => a.id));
+  const entries = plan.history.filter((e) => ids.has(e.acct)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const dates = [...new Set(entries.map((e) => e.date))].sort();
+  const latest = new Map();
+  let i = 0;
+  return dates.map((date) => {
+    while (i < entries.length && entries[i].date <= date) { latest.set(entries[i].acct, entries[i].balance); i++; }
+    let total = 0;
+    for (const v of latest.values()) total += v;
+    return { date, total };
+  });
+}
+
+const DAY = 86400000;
+/** Years between two ISO dates, as a fraction. */
+export const yearsBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY / 365.25;
+
+/** The baseline band (5 percentiles, nominal cents) at a date, interpolated between yearly points. Null outside it. */
+export function baselineAt(baseline, date) {
+  const t = yearsBetween(baseline.date, date);
+  const n = baseline.rows.length - 1;
+  if (!(t >= 0) || t > n) return null;
+  if (n === 0) return baseline.rows[0].slice();
+  const i = Math.min(Math.floor(t), n - 1);
+  const f = t - i;
+  return baseline.rows[i].map((v, k) => v + (baseline.rows[i + 1][k] - v) * f);
+}
+
+/** Where an actual total sits against the baseline band at that date. */
+export function progressStatus(baseline, date, total) {
+  const b = baselineAt(baseline, date);
+  if (!b) return null;
+  const [p10, p25, med, p75, p90] = b;
+  const level = total < p10 ? 'well-behind' : total < p25 ? 'behind' : total <= p75 ? 'on-track' : total <= p90 ? 'ahead' : 'well-ahead';
+  return { level, median: med, diff: total - med, band: b };
+}
+
+/* ---------- what-if ---------- */
+
+/** Share of stock and bond money that is in stocks, across the plan (0 to 100), or null with no stock or bond funds. */
+export function stockShare(plan) {
+  let s = 0; let m = 0;
+  for (const a of plan.accounts) for (const h of a.holdings) {
+    if (h.kind === 'stock') { s += h.balance; m += h.balance; } else if (h.kind === 'bond') m += h.balance;
+  }
+  return m ? Math.round((s / m) * 100) : null;
+}
+
+/**
+ * A copy of the plan with one or more changes applied. Nothing is saved.
+ *  extraMonthly (cents): added each month to a new low-cost stock fund in a taxable account
+ *  retireAge: a different retirement age
+ *  stockPct (0-100): within each account, stock and bond money (balances and contributions) is
+ *    re-split to this share, keeping each account's average expense ratio
+ *  stockMuDelta (points): stock return assumption moved up or down
+ */
+export function applyWhatIf(plan, w = {}) {
+  const p = JSON.parse(JSON.stringify(plan));
+  if (Number.isFinite(w.retireAge)) p.retireAge = Math.round(clamp(w.retireAge, 30, 90, p.retireAge));
+  if (Number.isFinite(w.stockMuDelta) && w.stockMuDelta) p.assumptions.stockMu = clamp(p.assumptions.stockMu + w.stockMuDelta, -5, 20, p.assumptions.stockMu);
+  if (Number.isFinite(w.stockPct)) {
+    const s = clamp(w.stockPct, 0, 100, 0) / 100;
+    p.accounts = p.accounts.map((a) => {
+      const mk = a.holdings.filter((h) => h.kind === 'stock' || h.kind === 'bond');
+      if (!mk.length) return a;
+      const bal = mk.reduce((t, h) => t + h.balance, 0);
+      const contrib = Array.from({ length: 12 }, (_, m) => mk.reduce((t, h) => t + h.contrib[m], 0));
+      const er = bal ? mk.reduce((t, h) => t + h.expenseRatio * h.balance, 0) / bal : mk.reduce((t, h) => t + h.expenseRatio, 0) / mk.length;
+      const make = (kind, share) => ({ id: `w-${kind}`, name: `What-if ${kind}`, kind, balance: bal * share, expenseRatio: er, yieldPct: 0, contrib: contrib.map((c) => c * share) });
+      return { ...a, holdings: [...a.holdings.filter((h) => !mk.includes(h)), make('stock', s), make('bond', 1 - s)] };
+    });
+  }
+  if (w.extraMonthly > 0) {
+    p.accounts.push({ id: 'w-extra', name: 'What-if extra', type: 'Taxable brokerage', asOf: '', growthPct: 0, costBasis: null,
+      holdings: [{ id: 'w-extra-h', name: 'Index fund', kind: 'stock', balance: 0, expenseRatio: 0.05, yieldPct: 0, contrib: Array(12).fill(Math.round(w.extraMonthly)) }] });
+  }
+  return p;
+}
+
+/* ---------- contribution limits ---------- */
+
+/** The limits row for a year, or the latest earlier row (flagged as a stand-in), or null. */
+export function limitsFor(plan, year) {
+  const exact = plan.limits.find((l) => l.year === year);
+  if (exact) return { ...exact, standIn: false };
+  const earlier = plan.limits.filter((l) => l.year < year).pop();
+  return earlier ? { ...earlier, standIn: true } : null;
+}
+
+/**
+ * Compare planned yearly contributions against IRS limits, for this year and next.
+ * IRA limits are shared by all your IRAs (Roth and Traditional together); the 401(k) limit is your own
+ * deferrals across 401(k) and Roth 401(k), not counting employer money. Catch-up amounts depend on the
+ * age you reach during that year. Returns one row per check that has accounts in it.
+ */
+export function limitChecks(plan, now = new Date()) {
+  const thisYear = now.getFullYear();
+  const out = [];
+  for (const year of [thisYear, thisYear + 1]) {
+    const lim = limitsFor(plan, year);
+    const age = year - plan.birthYear;
+    const planned = (types) => plan.accounts.filter((a) => types.includes(a.type))
+      .reduce((s, a) => s + accountYearly(a) * (1 + a.growthPct / 100) ** (year - thisYear), 0);
+    for (const [kind, types] of [['ira', IRA_TYPES], ['401k', K401_TYPES]]) {
+      if (!plan.accounts.some((a) => types.includes(a.type))) continue;
+      const amount = Math.round(planned(types));
+      if (!lim) { out.push({ year, kind, planned: amount, limit: null, over: false, standIn: false, age }); continue; }
+      const limit = kind === 'ira'
+        ? lim.ira + (age >= 50 ? lim.iraCatch50 : 0)
+        : lim.k401 + (age >= 60 && age <= 63 ? lim.k401Catch6063 : age >= 50 ? lim.k401Catch50 : 0);
+      out.push({ year, kind, planned: amount, limit, over: amount > limit, standIn: lim.standIn, age });
+    }
+  }
+  return out;
 }

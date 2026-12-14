@@ -241,3 +241,15 @@ input[type="number"], input[type="date"] {
 .bars .bar-bg { fill: var(--bar-bg); }
 input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent); }
 .banner b { color: var(--ink); }
+
+/* plan phase 2: progress, compare, tax views, limit warnings */
+.chart .actual-line { fill: none; stroke: var(--ink); stroke-width: 2; }
+.chart .actual-dot { fill: var(--surface); stroke: var(--ink); stroke-width: 2.5; }
+.legend .l-actual { background: var(--ink); }
+.compare { display: grid; gap: 8px; grid-template-columns: repeat(2, 1fr); }
+.compare .kpi .delta { font-size: 12px; font-weight: 600; }
+.delta.pos, .badge.pos { color: var(--pos, #1a7f4b); }
+.delta.neg, .badge.neg { color: var(--neg, #b3261e); }
+.limit-warn { margin: 8px 0 0; }
+.tight-table td, .tight-table th { padding: 6px 4px; }
+.tight-table input { min-height: 36px; padding: 6px 8px; }
