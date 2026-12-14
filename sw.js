@@ -1,7 +1,7 @@
 // Offline cache for the app shell only. It never touches your data (that is in IndexedDB).
 // Bump VERSION whenever any cached file changes so installed copies pick up the update.
 
-const VERSION = 'lf-v12';
+const VERSION = 'lf-v13';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',

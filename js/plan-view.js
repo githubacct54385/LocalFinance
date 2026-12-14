@@ -5,7 +5,7 @@
 import { esc, fmtMoney, uuid } from './util.js';
 import { fanChart, progressChart } from './charts.js';
 import {
-  KINDS, ACCOUNT_TYPES, DEFAULT_ASSUMPTIONS, MAX_ACCOUNTS, MAX_HOLDINGS,
+  KINDS, ACCOUNT_TYPES, DEFAULT_YIELD, DEFAULT_ASSUMPTIONS, MAX_ACCOUNTS, MAX_HOLDINGS,
   newAccount, newHolding, normalizePlan, accountBalance, accountYearly, holdingYearly,
   planBalance, planYearly, allocation, ageNow, goalTarget,
   BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
@@ -122,15 +122,19 @@ export function createPlanUi(deps) {
       <div class="plan-grid3">
         <label>Balance ($)<input type="number" min="0" step="1" inputmode="decimal" data-h="${i}" data-f="balance" data-dollars="1" value="${h.balance / 100}"></label>
         <label>Expense ratio (%)<input type="number" min="0" max="5" step="0.01" inputmode="decimal" data-h="${i}" data-f="expenseRatio" value="${h.expenseRatio}"></label>
-        <label>${market ? 'Dividend yield (%)' : 'Yield (%)'}<input type="number" min="0" max="30" step="0.1" inputmode="decimal" data-h="${i}" data-f="yieldPct" value="${h.yieldPct}"></label>
+        ${market ? '' : `<label>Yield (%)<input type="number" min="0" max="30" step="0.1" inputmode="decimal" data-h="${i}" data-f="yieldPct" value="${h.yieldPct}"></label>`}
       </div>
       <p class="hint">${market
-        ? 'Growth comes from the stock and bond assumptions, less the expense ratio. Dividend yield is for your reference and is already part of total return.'
+        ? 'Just enter what you hold today. Growth comes from the stock and bond assumptions, less the expense ratio. The expense ratio is on your fund\'s page, and 0.03% to 0.10% is typical for a broad index fund.'
         : 'Growth uses this yield, treated as already after fees, with no randomness. The expense ratio is for your reference.'}</p>
-      <div><div class="row between"><span class="hint">Contributions by month ($). Use 0 for months you skip.</span>
+      ${market ? `<details class="advanced"><summary>Advanced: dividend yield</summary>
+        <label>Dividend yield (%)<input type="number" min="0" max="30" step="0.1" inputmode="decimal" data-h="${i}" data-f="yieldPct" value="${h.yieldPct}"></label>
+        <p class="hint">A dividend is the cash a fund pays out to its owners, and the yield is that cash as a percent of the fund's value each year. A total stock market index fund typically yields about 1 to 1.5 percent, and a bond fund about 3 to 4 percent. You can leave this alone: dividends are already part of the growth assumptions, and the number is only for your reference.</p></details>` : ''}
+      <details class="advanced"${holdingYearly(h) > 0 ? ' open' : ''}><summary>Monthly contributions (optional)</summary>
+        <div class="row between"><span class="hint">Leave these at 0 if you add money irregularly. Your plan then grows from what you hold today. To see how adding more would help, use the What-if box on the projection.</span>
         <button class="btn secondary small" data-action="plan-fill" data-i="${i}">Fill from my bank data</button></div>
         <div class="months">${MONTHS.map((m, k) => `<label>${m}<input type="number" min="0" step="1" inputmode="decimal" data-h="${i}" data-m="${k}" value="${h.contrib[k] / 100}"></label>`).join('')}</div>
-        <p class="hint">Total per year: <b data-yr="${i}">${money(holdingYearly(h))}</b></p></div></section>`;
+        <p class="hint">Total per year: <b data-yr="${i}">${money(holdingYearly(h))}</b></p></details></section>`;
   }
 
   /* ---------- projection ---------- */
@@ -554,7 +558,10 @@ export function createPlanUi(deps) {
           document.querySelector(`[data-yr="${t.dataset.h}"]`).textContent = money(holdingYearly(h));
         } else {
           const f = t.dataset.f;
+          const oldKind = h.kind;
           h[f] = t.type === 'number' ? (t.dataset.dollars ? Math.max(0, Math.round(readNum() * 100)) : readNum()) : t.value;
+          // Changing the kind swaps in that kind's usual yield, unless the person typed their own.
+          if (f === 'kind' && h.yieldPct === (DEFAULT_YIELD[oldKind] ?? 0)) h.yieldPct = DEFAULT_YIELD[h.kind] ?? 0;
           if (t.dataset.redraw) deps.rerender();
         }
         return true;

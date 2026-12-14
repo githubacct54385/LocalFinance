@@ -57,8 +57,11 @@ const clamp = (v, lo, hi, fallback) => {
 const cents = (v) => Math.round(clamp(v, 0, MAX_CENTS, 0));
 const str = (v, max, fallback = '') => (typeof v === 'string' ? v.slice(0, max) : fallback);
 
+/** Starting yields (%). For stock and bond funds this is for reference only; for money market it drives growth. */
+export const DEFAULT_YIELD = { stock: 1.3, bond: 3.5, mm: 4, cash: 0 };
+
 export function newHolding(kind = 'stock') {
-  return { id: '', name: '', kind, balance: 0, expenseRatio: kind === 'mm' || kind === 'cash' ? 0 : 0.05, yieldPct: kind === 'mm' ? 4 : 0, contrib: Array(12).fill(0) };
+  return { id: '', name: '', kind, balance: 0, expenseRatio: kind === 'mm' || kind === 'cash' ? 0 : 0.05, yieldPct: DEFAULT_YIELD[kind] ?? 0, contrib: Array(12).fill(0) };
 }
 
 export function newAccount(type = 'Taxable brokerage') {
