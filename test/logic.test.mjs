@@ -312,3 +312,22 @@ test('kids activities keywords win over gym/school keywords', () => {
   assert.equal(categorize('PLANET FITNESS MONTHLY'), 'Health');
   assert.equal(categorize('CITY UNIVERSITY BOOKSTORE'), 'Education');
 });
+
+test('backup validation accepts a real backup and rejects malformed records', async () => {
+  const { validateBackup } = await import('../js/store.js');
+  const good = {
+    app: 'localfinance', version: 1,
+    accounts: [{ id: 'checking', name: 'Checking', type: 'checking' }],
+    transactions: [{ id: 'a1', accountId: 'checking', date: '2026-01-05', amount: -1250, description: 'COFFEE', checkNo: '', status: 'posted', key: 'k|1', category: null, note: '' }],
+    rules: [{ match: 'COFFEE', category: 'Dining', mode: 'prefix' }],
+  };
+  assert.doesNotThrow(() => validateBackup(good));
+  assert.doesNotThrow(() => validateBackup({ ...good, rules: undefined }));
+  const withTxn = (patch) => ({ ...good, transactions: [{ ...good.transactions[0], ...patch }] });
+  assert.throws(() => validateBackup(withTxn({ date: '2026-01"><b>' })));
+  assert.throws(() => validateBackup(withTxn({ amount: '12.50' })));
+  assert.throws(() => validateBackup(withTxn({ note: { html: 'x' } })));
+  assert.throws(() => validateBackup({ ...good, accounts: [{ id: 1, name: 'x' }] }));
+  assert.throws(() => validateBackup({ ...good, rules: [{ match: 'X' }] }));
+  assert.throws(() => validateBackup({ app: 'other' }));
+});
