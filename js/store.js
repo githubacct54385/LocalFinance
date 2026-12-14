@@ -2,6 +2,8 @@
 // If IndexedDB is unavailable (some private modes) we fall back to memory for the session
 // and the UI warns that data will not persist.
 
+import { normalizePlan } from './plan.js';
+
 const DB_NAME = 'localfinance';
 const STORES = ['accounts', 'transactions', 'meta'];
 
@@ -82,6 +84,7 @@ export async function exportBackup() {
     accounts: await getAll('accounts'),
     transactions: await getAll('transactions'),
     rules: await getMeta('rules', []),
+    plan: await getMeta('plan', null),
   };
 }
 
@@ -97,4 +100,6 @@ export async function importBackup(data) {
   await putAll('accounts', data.accounts);
   await putAll('transactions', data.transactions);
   await setMeta('rules', Array.isArray(data.rules) ? data.rules : []);
+  // Older backups have no plan. A plan from a file is sanitized because a backup is outside input.
+  if (data.plan) await setMeta('plan', normalizePlan(data.plan));
 }

@@ -7,10 +7,12 @@ import { enrich, monthsPresent, lastMonths, monthlySummary, categoryTotals, topM
 import { detectRecurring } from './recurring.js';
 import { CATEGORIES, merchantGroup } from './categories.js';
 import { trendChart, barList } from './charts.js';
+import { createPlanUi } from './plan-view.js';
+import { defaultPlan, normalizePlan } from './plan.js';
 import { esc, fmtMoney, fmtDate, monthLong, titleCase, slug, monthOf, uuid } from './util.js';
 
 const S = {
-  accounts: [], txns: [], rules: [], rows: [], months: [], latest: '', recurring: [],
+  accounts: [], txns: [], rules: [], plan: defaultPlan(), rows: [], months: [], latest: '', recurring: [],
   view: 'overview', period: '', results: [], persistent: true, skipped: new Set(), reviewStack: [], focusKey: '',
   filter: { q: '', account: '', category: '', kind: 'all', limit: 100 },
 };
@@ -325,11 +327,20 @@ function dataView() {
       <p class="hint"><b>Restore replaces</b> everything on that device, so move data one direction at a time. On iPhone, Safari and the Home Screen app keep separate data: restore into the one you use. If Save backup does nothing in the Home Screen app, open the site in Safari and save from there. Delete the backup file afterwards, since it contains your transactions.</p>
     </section>
     <section class="card"><h2>Delete everything</h2>
-      <p class="hint">Removes all accounts, transactions and rules from this device.</p>
+      <p class="hint">Removes all accounts, transactions, rules and your investment plan from this device.</p>
       <p><button class="btn danger" data-action="wipe">Delete all data</button></p></section>`;
 }
 
-const VIEWS = { overview, transactions, recurring, review, data: dataView };
+const planUi = createPlanUi({
+  getPlan: () => S.plan,
+  savePlan: async (plan) => { S.plan = plan; await store.setMeta('plan', plan); },
+  getInvesting: () => S.recurring.filter((r) => r.kind === 'investment' && r.active),
+  rerender: () => render(),
+  toast: (msg) => toast(msg),
+  askConfirm: (msg, label) => askConfirm(msg, label),
+});
+
+const VIEWS = { overview, transactions, recurring, review, plan: () => planUi.render(), data: dataView };
 
 function render() {
   document.querySelectorAll('.tab').forEach((b) => {
@@ -495,6 +506,7 @@ document.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-action]');
   if (!a) { if (!e.target.closest('[data-tip]')) hideTip(); return; }
   const act = a.dataset.action;
+  if (await planUi.click(a)) return;
   if (act === 'open-tx') openTx(a.dataset.id);
   else if (act === 'close-dlg') $('#dlg').close();
   else if (act === 'more') { S.filter.limit += 100; $('#txlist').innerHTML = txList(); }
@@ -525,12 +537,13 @@ document.addEventListener('click', async (e) => {
     const acct = S.accounts.find((x) => x.id === a.dataset.id);
     if (await askConfirm(`Remove "${acct.name}" and all of its transactions from this device?`, 'Remove')) await removeAccount(acct.id);
   } else if (act === 'wipe') {
-    if (await askConfirm('Delete ALL accounts, transactions and rules from this device? This cannot be undone.', 'Delete everything')) await wipe();
+    if (await askConfirm('Delete ALL accounts, transactions, rules and your investment plan from this device? This cannot be undone.', 'Delete everything')) await wipe();
   }
 });
 
 document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.tx')) { e.preventDefault(); openTx(e.target.dataset.id); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.plan-acct')) { e.preventDefault(); e.target.click(); }
 });
 
 document.addEventListener('submit', (e) => {
@@ -541,6 +554,7 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
+  if (S.view === 'plan' && await planUi.change(t)) return;
   if (t.id === 'file-input') { const files = [...t.files]; t.value = ''; if (files.length) await importFiles(files); }
   else if (t.id === 'restore-input') { const f = t.files[0]; t.value = ''; if (f) await restore(f); }
   else if (t.id === 'period') { S.period = t.value; render(); }
@@ -556,6 +570,7 @@ document.addEventListener('change', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (S.view === 'plan' && planUi.input(e.target)) return;
   if (e.target.id === 'q') { S.filter.q = e.target.value; S.filter.limit = 100; $('#txlist').innerHTML = txList(); }
 });
 
@@ -599,7 +614,7 @@ async function removeAccount(id) {
 
 async function wipe() {
   await store.clearAll();
-  S.accounts = []; S.txns = []; S.rules = []; S.results = []; S.skipped.clear(); S.reviewStack = [];
+  S.accounts = []; S.txns = []; S.rules = []; S.plan = defaultPlan(); S.results = []; S.skipped.clear(); S.reviewStack = [];
   recompute(); render();
   toast('All data deleted');
 }
@@ -608,6 +623,7 @@ async function load() {
   S.accounts = await store.getAll('accounts');
   S.txns = await store.getAll('transactions');
   S.rules = await store.getMeta('rules', []);
+  S.plan = normalizePlan(await store.getMeta('plan', null));
   recompute();
 }
 

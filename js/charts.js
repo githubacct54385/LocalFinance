@@ -1,7 +1,7 @@
 // Hand-rolled SVG charts. No libraries, no inline styles (the page CSP forbids them), so all
 // styling is via classes and SVG attributes. Colors come from CSS variables in styles.css.
 
-import { esc, fmtMoney, fmtCompact, monthShort, monthLong } from './util.js';
+import { esc, fmtMoney, fmtCompact, fmtCompactBig, monthShort, monthLong } from './util.js';
 
 const niceMax = (v) => {
   if (v <= 0) return 100000;
@@ -62,4 +62,44 @@ export function barList(items, { sub = false } = {}) {
       <span class="bar-value">${fmtMoney(i.value)}</span>
     </li>`;
   }).join('')}</ul>`;
+}
+
+/**
+ * Fan chart for a projection: a median line with a middle-half band and an 80% band.
+ * rows[y] = [10th, 25th, median, 75th, 90th] in cents, goal[y] = goal line in cents, age0 = age at year 0.
+ */
+export function fanChart({ rows, goal, age0, W = 640 }) {
+  const N = rows.length - 1;
+  const H = 300;
+  const pad = { l: 48, r: 14, t: 14, b: 42 };
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const max = niceMax(Math.max(rows[N][4], goal[N]) * 1.05);
+  const x = (i) => pad.l + (N ? i / N : 0) * iw;
+  const y = (v) => pad.t + ih - Math.min(Math.max(v, 0) / max, 1) * ih;
+  const f = (n) => n.toFixed(1);
+  const band = (lo, hi) => `${rows.map((r, i) => `${i ? 'L' : 'M'}${f(x(i))} ${f(y(r[hi]))}`).join('')}${rows.map((r, i) => `L${f(x(N - i))} ${f(y(rows[N - i][lo]))}`).join('')}Z`;
+  const line = (get) => rows.map((r, i) => `${i ? 'L' : 'M'}${f(x(i))} ${f(y(get(r, i)))}`).join('');
+  const parts = [];
+  for (let i = 0; i <= 4; i++) {
+    const v = (max / 4) * i;
+    parts.push(`<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>`);
+    parts.push(`<text class="axis" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtCompactBig(v)}</text>`);
+  }
+  const step = N > 30 ? 5 : N > 16 ? 4 : 2;
+  for (let i = 0; i <= N; i += step) {
+    if (N - i < step / 2 && i !== N) continue;
+    parts.push(`<text class="axis" x="${x(i)}" y="${H - 22}" text-anchor="middle">${age0 + i}</text>`);
+  }
+  if (N % step) parts.push(`<text class="axis" x="${x(N)}" y="${H - 22}" text-anchor="middle">${age0 + N}</text>`);
+  parts.push(`<text class="axis" x="${pad.l + iw / 2}" y="${H - 6}" text-anchor="middle">your age</text>`);
+  parts.push(`<path class="fan-band1" d="${band(0, 4)}"/><path class="fan-band2" d="${band(1, 3)}"/>`);
+  parts.push(`<path class="fan-goal" d="${line((r, i) => goal[i])}"/><path class="fan-median" d="${line((r) => r[2])}"/>`);
+  parts.push(`<line class="baseline" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>`);
+  const w = iw / Math.max(N, 1);
+  rows.forEach((r, i) => {
+    const tip = `Age ${age0 + i}|Low (10th): ${fmtMoney(r[0], { whole: true })}|Median: ${fmtMoney(r[2], { whole: true })}|High (90th): ${fmtMoney(r[4], { whole: true })}`;
+    parts.push(`<g class="hit" data-tip="${esc(tip)}"><rect class="hitbox" x="${f(x(i) - w / 2)}" y="${pad.t}" width="${f(w)}" height="${ih}"/></g>`);
+  });
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected portfolio value by age, showing the median and the likely range">${parts.join('')}</svg>`;
 }

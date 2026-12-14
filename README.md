@@ -46,6 +46,10 @@ The samples are generated, fake data (see [`scripts/make-samples.mjs`](scripts/m
 - **Fast categorizing**: a Review screen walks you through uncategorized transactions one merchant at a time;
   one tap covers every matching transaction and future imports
 - **Safe re-imports**: overlapping downloads are de-duplicated, and pending transactions refresh when they post
+- **Plan**: type in investment accounts (Roth IRA, brokerage, and so on) with their holdings, expense ratios, yields,
+  and irregular monthly contributions, then see a range of simulated outcomes, a chance of reaching a retirement goal,
+  an inflation toggle, and every assumption it uses. Nothing connects to a brokerage and nothing is downloaded.
+  Projections are estimates, not financial advice.
 - **Backup and restore**, to move your data between devices (see below)
 - Works on desktop, tablet, and phone; installable as a Home Screen app; light and dark mode
 
@@ -103,6 +107,7 @@ in `sw.js` so installed copies update.
 - Supports Wells Fargo CSV layouts today. Other banks need a parser in `js/wf.js`'s style.
 - Restore replaces rather than merges. A merge-by-key restore would make two-way use safer.
 - No sync between devices, by design: it would need a server or cloud account.
+- Plan tab ideas: tracking real balances against past projections, what-if comparisons, after-tax views for Roth vs traditional, contribution limit warnings, and a withdrawal phase.
 - Ideas: optional passcode lock with on-device encryption, split transactions, budgets and goals.
 
 ## License
