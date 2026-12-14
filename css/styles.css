@@ -256,3 +256,6 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 .limit-warn { margin: 8px 0 0; }
 .tight-table td, .tight-table th { padding: 6px 4px; }
 .tight-table input { min-height: 36px; padding: 6px 8px; }
+
+.advanced { margin-top: 8px; }
+.advanced label { margin-top: 8px; max-width: 200px; }
