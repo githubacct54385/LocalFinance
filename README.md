@@ -102,8 +102,8 @@ node scripts/make-samples.mjs        # regenerate the fake sample CSVs
 ## Deploy
 
 Push to GitHub, then Settings > Pages > Deploy from branch `main`, folder `/ (root)`. All paths are
-relative, so it works at `https://<user>.github.io/<repo>/`. After changing any cached file, bump `VERSION`
-in `sw.js` so installed copies update.
+relative, so it works at `https://<user>.github.io/<repo>/`. The service worker is network-first, so a normal
+reload picks up each deploy (no hard refresh). Add new files to `SHELL` in `sw.js` for offline use.
 
 ## Limitations and roadmap
 

@@ -172,8 +172,10 @@ The promise is enforced by the browser, not by trust:
 
 ## Offline and install
 
-`sw.js` caches the app shell (never user data) with a cache-first strategy limited to same-origin GET
-requests. Bump `VERSION` in `sw.js` whenever a cached file changes. The web manifest makes the app
+`sw.js` caches the app shell (never user data) with a network-first strategy (revalidating, so GitHub
+Pages' HTTP cache is bypassed) limited to same-origin GET requests; the cache is only the offline fallback.
+A normal reload therefore shows a new deploy with no hard refresh and no `VERSION` bump. Add any new file
+to `SHELL` so it is available offline (a test enforces this). The web manifest makes the app
 installable to the iOS Home Screen.
 
 ## Testing
