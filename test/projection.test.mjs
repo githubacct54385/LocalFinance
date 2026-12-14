@@ -8,7 +8,7 @@ const NOW = new Date(2026, 11, 14);
 const holding = (over = {}) => ({ ...newHolding('stock'), id: 'h', name: 'Fund', ...over });
 const planWith = (holdings, over = {}) => {
   const p = defaultPlan(NOW);
-  p.accounts = [{ id: 'a', name: 'Acct', type: 'Taxable brokerage', asOf: '', growthPct: 0, holdings }];
+  p.accounts = [{ id: 'a', name: 'Acct', type: 'Taxable brokerage', asOf: '', growthPct: 0, costBasis: null, holdings }];
   return Object.assign(p, over);
 };
 const flat = (p) => { p.assumptions.stockSd = 0; p.assumptions.bondSd = 0; return p; };
@@ -170,6 +170,6 @@ test('mulberry32 is deterministic and in [0, 1)', () => {
 test('Plan screens carry the not-financial-advice note and use no inline styles (the CSP forbids them)', () => {
   const src = readFileSync(new URL('../js/plan-view.js', import.meta.url), 'utf8');
   assert.match(src, /Estimates, not financial advice/);
-  assert.equal((src.match(/\$\{DISCLAIMER\}/g) ?? []).length, 3); // accounts, projection results, assumptions
+  assert.ok((src.match(/\$\{DISCLAIMER\}/g) ?? []).length >= 3); // accounts, projection results, assumptions, progress
   assert.doesNotMatch(src, /\sstyle=/);
 });

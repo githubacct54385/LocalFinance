@@ -3,13 +3,15 @@
 // Nothing here talks to a network: balances are typed in, and the math is in projection.js.
 
 import { esc, fmtMoney, uuid } from './util.js';
-import { fanChart } from './charts.js';
+import { fanChart, progressChart } from './charts.js';
 import {
   KINDS, ACCOUNT_TYPES, DEFAULT_ASSUMPTIONS, MAX_ACCOUNTS, MAX_HOLDINGS,
   newAccount, newHolding, normalizePlan, accountBalance, accountYearly, holdingYearly,
   planBalance, planYearly, allocation, ageNow, goalTarget,
+  BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
+  applyWhatIf, stockShare, limitChecks,
 } from './plan.js';
-import { project, toToday } from './projection.js';
+import { project, toToday, makeBaseline } from './projection.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const money = (c) => fmtMoney(c, { whole: true });
@@ -26,7 +28,7 @@ export const DISCLAIMER = '<b>Estimates, not financial advice.</b> These are sim
  *   getInvesting(): active recurring investing rows from the bank data   rerender(), toast(msg), askConfirm(msg, label)
  */
 export function createPlanUi(deps) {
-  const ui = { sub: 'accounts', editing: null, real: true, extra: 0 };
+  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null };
   const plan = () => deps.getPlan();
   const save = (p) => deps.savePlan(p);
 
@@ -40,9 +42,23 @@ export function createPlanUi(deps) {
     return `<svg class="alloc" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="${label}"><rect class="bar-bg" x="0" y="0" width="100" height="8"/>${rects}</svg>`;
   }
 
+  const KIND_NAME = { ira: 'IRA (all your IRAs together)', '401k': '401(k) (your own deferrals)' };
+  function limitsBanner(p) {
+    const checks = limitChecks(p);
+    const over = checks.filter((c) => c.over);
+    const missing = checks.filter((c) => c.limit === null);
+    const lines = over.map((c) => `<li><b>${c.year} ${KIND_NAME[c.kind]}:</b> you plan ${money(c.planned)}, which is ${money(c.planned - c.limit)} over the ${money(c.limit)} limit${c.standIn ? ' (using an earlier year\'s limit, because that year is not in your table)' : ''}. Contributions over the limit can mean extra tax. Check with the plan administrator or a tax professional.</li>`).join('');
+    const near = checks.filter((c) => !c.over && c.limit && c.planned >= c.limit * 0.9 && c.planned > 0)
+      .map((c) => `<li>${c.year} ${KIND_NAME[c.kind]}: ${money(c.planned)} of ${money(c.limit)}, close to the limit.</li>`).join('');
+    const none = missing.length ? '<li>No contribution limits are saved for these years. Add them on the Assumptions tab.</li>' : '';
+    if (!lines && !near && !none) return '';
+    return `<div class="banner warn limit-warn"><b>Contribution limits</b><ul class="steps">${lines}${near}${none}</ul>
+      <span class="hint">Based on your monthly contributions and the limits table on the Assumptions tab. Employer contributions, income limits, and Roth eligibility are not checked.</span></div>`;
+  }
+
   function accountsView() {
     const p = plan();
-    const sim = hasAccounts(p) ? project(p, inputs()) : null;
+    const sim = hasAccounts(p) ? project(p, { ...inputs(), afterTax: false }) : null;
     const typical = sim?.ok ? compact(toToday(sim.sim.percentiles[sim.years][2], sim.years, p.inflationPct)) : '—';
     const rows = p.accounts.map((a) => `<div class="acct plan-acct" data-action="plan-edit" data-id="${esc(a.id)}" tabindex="0" role="button">
       <span class="name">${esc(a.name || 'Untitled account')}</span><span class="bal">${money(accountBalance(a))}</span>
@@ -57,6 +73,7 @@ export function createPlanUi(deps) {
         ${rows || '<p class="hint">No accounts yet. Add one, such as a Roth IRA or a brokerage account, and type in what you have. Nothing connects to your brokerage.</p>'}
         ${rows ? `<div class="legend"><span><i class="l-stock"></i>Stocks</span><span><i class="l-bond"></i>Bonds</span><span><i class="l-cash"></i>Cash and money market</span></div>` : ''}
         <p class="hint">You type in balances yourself, and they stay on this device. Update a balance whenever you like and the projection follows.</p></section>
+      ${limitsBanner(p)}
       ${rows ? '<p><button class="btn" data-action="plan-sub" data-sub="projection">See the projection</button></p>' : ''}
       <div class="banner warn">${DISCLAIMER}</div>`;
   }
@@ -76,12 +93,14 @@ export function createPlanUi(deps) {
       <section class="card form"><h2>Account</h2>
         <div class="plan-grid2">
           <label>Name<input type="text" data-d="name" value="${esc(d.name)}" maxlength="80" autocomplete="off"></label>
-          <label>Account type<select data-d="type">${ACCOUNT_TYPES.map((t) => `<option${t === d.type ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label>Account type<select data-d="type" data-redraw="1">${ACCOUNT_TYPES.map((t) => `<option${t === d.type ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
         </div>
         <div class="plan-grid2">
           <label>Balances are as of<input type="date" data-d="asOf" value="${esc(d.asOf)}"></label>
           <label>Yearly increase in contributions (%)<input type="number" step="0.5" min="0" max="30" data-d="growthPct" value="${d.growthPct}"></label>
         </div>
+        ${d.type === 'Taxable brokerage' ? `<label>Cost basis, what you paid in total ($, optional)<input type="number" min="0" step="1" inputmode="decimal" data-d="costBasis" data-dollars="1" value="${d.costBasis == null ? '' : d.costBasis / 100}" placeholder="Leave blank if unsure"></label>
+        <p class="hint">Used only for the after-tax view: gains above your cost basis are taxed at the capital gains rate. Blank means no gains yet.</p>` : ''}
         <p class="hint">Contributions continue until your retirement age (${plan().retireAge}). Change it on the Assumptions tab.</p></section>
       ${d.holdings.map((h, i) => holdingCard(h, i, d.holdings.length)).join('')}
       <div class="row"><button class="btn secondary" data-action="plan-add-holding"${d.holdings.length >= MAX_HOLDINGS ? ' disabled' : ''}>+ Add a holding</button></div>
@@ -118,7 +137,7 @@ export function createPlanUi(deps) {
   const hasAccounts = (p) => p.accounts.some((a) => a.holdings.length);
   function inputs() {
     const now = new Date();
-    return { age: ageNow(plan(), now), startMonth: (now.getMonth() + 1) % 12, extraMonthly: ui.extra * 100 };
+    return { age: ageNow(plan(), now), startMonth: (now.getMonth() + 1) % 12, extraMonthly: ui.extra * 100, afterTax: ui.afterTax };
   }
 
   function projectionView() {
@@ -171,7 +190,11 @@ export function createPlanUi(deps) {
           <span class="seg" role="group" aria-label="Dollar type">
             <button class="btn small${real ? '' : ' secondary'}" data-action="plan-real" data-real="1" aria-pressed="${real}">Today's dollars</button>
             <button class="btn small${real ? ' secondary' : ''}" data-action="plan-real" data-real="0" aria-pressed="${!real}">Future dollars</button></span></div>
-        <div class="legend"><span><i class="l-median"></i>Median</span><span><i class="l-band2"></i>Middle half</span><span><i class="l-band1"></i>80% of outcomes</span><span><i class="l-goal"></i>Goal</span></div>
+        <div class="row between"><span class="seg" role="group" aria-label="Tax view">
+            <button class="btn small${ui.afterTax ? ' secondary' : ''}" data-action="plan-tax" data-tax="0" aria-pressed="${!ui.afterTax}">Before taxes</button>
+            <button class="btn small${ui.afterTax ? '' : ' secondary'}" data-action="plan-tax" data-tax="1" aria-pressed="${ui.afterTax}">After-tax estimate</button></span></div>
+        ${ui.afterTax ? `<p class="hint">After-tax view: Roth and HSA count in full, Traditional IRA and 401(k) money is reduced by your ${p.tax.retireRatePct}% retirement tax rate, and taxable gains by ${p.tax.capGainsPct}%, with a ${p.tax.dragPct}% yearly tax drag on taxable accounts. Change these on the Assumptions tab.</p>` : ''}
+        <div class="legend"><span><i class="l-median"></i>Median${ui.afterTax ? ' (after tax)' : ''}</span><span><i class="l-band2"></i>Middle half</span><span><i class="l-band1"></i>80% of outcomes</span><span><i class="l-goal"></i>Goal</span></div>
         ${fanChart({ rows, goal: goalLine, age0: age, W: window.matchMedia('(max-width: 599px)').matches ? 360 : 640 })}
         <p class="hint">${real ? `Today's dollars removes ${infl}% a year of assumed inflation, so you can compare with what money buys now.` : `Future dollars are what a statement would show, inflated by ${infl}% a year, so the goal line rises too.`}
           In 9 of 10 simulated futures you end between ${money(end[0])} and ${money(end[4])}. Half end above ${money(end[2])}.</p>
@@ -186,7 +209,99 @@ export function createPlanUi(deps) {
         <ul class="bars">${items.map(([l, v]) => `<li><span class="bar-label">${l}</span>
           <svg class="bar-track" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="bar-bg" x="0" y="0" width="100" height="10" rx="2"/><rect class="s1" x="0" y="0" width="${(v / bmax * 100).toFixed(1)}" height="10" rx="2"/></svg>
           <span class="bar-value">${money(v)}</span></li>`).join('')}</ul>
-        <p class="hint">In future dollars, assuming every year earns exactly the average return. Fees are already taken out of the growth line, not subtracted twice. Money market and cash holdings are shown after fees, so no fee is counted for them.</p></section>
+        <p class="hint">In future dollars, before taxes, assuming every year earns exactly the average return. Fees are already taken out of the growth line, not subtracted twice. Money market and cash holdings are shown after fees, so no fee is counted for them.</p></section>
+      ${taxCard(r, show, p)}
+      ${compareCard(p, r, show, age)}
+      <div class="banner warn">${DISCLAIMER}</div>`;
+  }
+
+  /** Roth versus Traditional: what each kind of account is worth before and after the taxes due on withdrawal. */
+  function taxCard(r, show, p) {
+    const N = r.years;
+    const entries = Object.entries(r.sim.bucketMedians);
+    if (!entries.length) return '';
+    const rows = entries.map(([k, v]) => `<tr><td>${BUCKETS[k]}</td><td class="num">${money(show(v.before, N))}</td><td class="num">${money(show(v.after, N))}</td></tr>`).join('');
+    const tb = entries.reduce((s, [, v]) => s + v.before, 0);
+    const ta = entries.reduce((s, [, v]) => s + v.after, 0);
+    const lost = tb ? Math.round((1 - ta / tb) * 100) : 0;
+    return `<section class="card"><h2>Roth and Traditional, after taxes</h2>
+      <div class="scroll-x"><table class="t"><thead><tr><th>Account type</th><th class="num">Before tax</th><th class="num">After-tax estimate</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="hint">Median value at age ${p.retireAge} for each group. A rough rule of thumb is that about ${lost}% of this mix would go to taxes at your rates. A dollar in a Roth is worth a full dollar, while a dollar in a Traditional account is worth ${(100 - p.tax.retireRatePct)} cents at a ${p.tax.retireRatePct}% retirement tax rate. This is a simplified estimate: it ignores required withdrawals, tax brackets, state taxes, and today's tax deduction for Traditional contributions, which is the usual reason to prefer it.</p></section>`;
+  }
+
+  /** Side-by-side what-if: your plan against one changed scenario. Nothing is saved. */
+  function compareCard(p, r, show, age) {
+    const c = ui.cmp;
+    if (!c) return `<section class="card"><h2>Compare a what-if</h2><p class="hint">Try one change at a time and see the new range and goal chance next to your plan, such as saving $200 more a month, retiring 3 years later, or a different stock and bond mix. Nothing is saved.</p><button class="btn" data-action="plan-cmp-on">Compare a change</button></section>`;
+    const share = stockShare(p);
+    const ages = [];
+    for (let a = 40; a <= 80; a++) ages.push(`<option${a === c.retireAge ? ' selected' : ''}>${a}</option>`);
+    const p2 = applyWhatIf(p, { retireAge: c.retireAge, extraMonthly: c.extra * 100, stockPct: c.stockPct ?? undefined, stockMuDelta: c.muDelta });
+    const r2 = project(p2, inputs());
+    const form = `<div class="form"><div class="plan-grid2">
+        <label>Retire at age<select data-cmp="retireAge">${ages.join('')}</select></label>
+        <label>Extra each month ($)<input type="number" min="0" max="10000" step="50" inputmode="decimal" data-cmp="extra" value="${c.extra}"></label></div>
+        <div class="plan-grid2">
+        <label>Stocks as % of stocks and bonds${share === null ? '' : ` (now ${share}%)`}<input type="number" min="0" max="100" step="5" inputmode="decimal" data-cmp="stockPct" value="${c.stockPct ?? ''}" placeholder="${share ?? ''} (unchanged)"></label>
+        <label>Stock return, points above or below the assumption<input type="number" min="-5" max="5" step="0.5" inputmode="decimal" data-cmp="muDelta" value="${c.muDelta}"></label></div></div>`;
+    let body = '<p class="hint">Check the scenario ages: the retirement age must be after your current age.</p>';
+    if (r2.ok) {
+      const N1 = r.years; const N2 = r2.years;
+      const a1 = r.sim.percentiles[N1].map((v) => show(v, N1));
+      const a2 = r2.sim.percentiles[N2].map((v) => show(v, N2));
+      const delta = (d, fmt) => `<span class="delta ${d > 0 ? 'pos' : d < 0 ? 'neg' : ''}">${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))}</span>`;
+      const col = (title, ret, arr, chance) => `<div class="kpi"><div class="label">${title}</div>
+        <div class="value">${compact(arr[2])}</div><div class="hint">typical at ${ret}</div>
+        <div class="hint">${compact(arr[0])} to ${compact(arr[4])}</div>
+        <div class="value${chance >= 70 ? ' pos' : chance < 40 ? ' neg' : ''}">${chance}%</div><div class="hint">chance of goal</div></div>`;
+      const c1 = Math.round(r.goal.chance * 100); const c2 = Math.round(r2.goal.chance * 100);
+      body = `<div class="compare">${col('Your plan', p.retireAge, a1, c1)}${col('With the change', p2.retireAge, a2, c2)}</div>
+        <p class="hint">Typical result ${delta(a2[2] - a1[2], (v) => compact(v))}, chance of your goal ${delta(c2 - c1, (v) => v + ' points')}. ${p2.retireAge !== p.retireAge ? 'Different retirement ages mean the amounts are at different dates, so read the goal chance first.' : ''}</p>`;
+    }
+    return `<section class="card"><div class="row between"><h2>Compare a what-if</h2><button class="btn secondary small" data-action="plan-cmp-off">Close</button></div>${form}<div id="cmp-out">${body}</div></section>`;
+  }
+
+  /* ---------- progress against the plan ---------- */
+
+  const STATUS = {
+    'well-behind': ['well behind', 'neg', 'Below the 10th percentile of what you planned for.'],
+    behind: ['behind', 'neg', 'Below the middle half of what you planned for, but inside the 80% range.'],
+    'on-track': ['on track', 'pos', 'Inside the middle half of what you planned for.'],
+    ahead: ['ahead', 'pos', 'Above the middle half of what you planned for.'],
+    'well-ahead': ['well ahead', 'pos', 'Above the 90th percentile of what you planned for.'],
+  };
+
+  function progressView() {
+    const p = plan();
+    const b = p.baseline;
+    const totals = historyTotals(p);
+    const tableRows = totals.slice().reverse().map((t) => `<tr><td>${esc(t.date)}</td><td class="num">${money(t.total)}</td></tr>`).join('');
+    if (!b) return `<section class="card empty"><h2>No saved plan yet</h2>
+        <p>${hasAccounts(p) ? 'Save today\'s projection as the plan to measure against. Each time you update a balance, it is plotted against the range you planned.' : 'Add an account first. Your first projection is saved automatically.'}</p>
+        ${hasAccounts(p) ? '<button class="btn" data-action="plan-baseline">Save today\'s projection as my plan</button>' : '<button class="btn" data-action="plan-sub" data-sub="accounts">Go to Accounts</button>'}</section>
+        <div class="banner warn">${DISCLAIMER}</div>`;
+    const pts = totals.filter((t) => t.date >= b.date).map((t) => ({ t: yearsBetween(b.date, t.date), v: t.total, label: t.date }));
+    const lastT = pts.length ? pts[pts.length - 1].t : 0;
+    const horizon = Math.min(b.rows.length - 1, Math.max(2, Math.ceil(lastT) + 1));
+    const years = Array.from({ length: horizon + 1 }, (_, i) => i);
+    const rows = years.map((i) => b.rows[i]);
+    const latest = totals[totals.length - 1];
+    const st = latest ? progressStatus(b, latest.date, latest.total) : null;
+    const [word, tone, expl] = st ? STATUS[st.level] : ['', '', ''];
+    const diff = st ? st.diff : 0;
+    const note = !st ? 'Your latest balance is dated before the saved plan, so it cannot be compared yet.' : `${expl} The middle of the plan for ${esc(latest.date)} was ${money(st.median)}, and you have ${money(latest.total)}, which is ${money(Math.abs(diff))} ${diff >= 0 ? 'above' : 'below'} it.`;
+    return `<section class="kpis">
+        <div class="kpi"><div class="label">Your plan was saved</div><div class="value small">${esc(b.date)}</div><div class="hint">starting at ${compact(b.start)}</div></div>
+        <div class="kpi"><div class="label">Latest balance</div><div class="value">${latest ? compact(latest.total) : '—'}</div><div class="hint">${latest ? esc(latest.date) : 'none yet'}</div></div>
+        <div class="kpi"><div class="label">Compared with plan</div><div class="value${tone ? ' ' + tone : ''}">${word || '—'}</div></div></section>
+      <section class="card"><h2>Actual balances against your plan</h2>
+        <div class="legend"><span><i class="l-median"></i>Planned median</span><span><i class="l-band2"></i>Middle half</span><span><i class="l-band1"></i>80% of outcomes</span><span><i class="l-actual"></i>Your balances</span></div>
+        ${progressChart({ years, rows, points: pts, startLabel: b.date.slice(0, 4), W: window.matchMedia('(max-width: 599px)').matches ? 360 : 640 })}
+        <p class="hint">${note} The band is future dollars from the plan as it was saved, so later changes to your inputs do not move it. Balances only count contributions and growth, so a big withdrawal will show as behind.</p>
+        <details><summary>View as table</summary><div class="scroll-x"><table class="t"><thead><tr><th>Date</th><th class="num">Total balance</th></tr></thead><tbody>${tableRows || '<tr><td colspan="2">No balances yet</td></tr>'}</tbody></table></div></details></section>
+      <section class="card"><h2>Keep it current</h2>
+        <p class="hint">Open an account, change its balances, and save. Each save adds a point to this chart, dated by the account's "balances are as of" date. Changing the plan's inputs does not move the saved band. Save a fresh plan whenever you change course.</p>
+        <div class="row"><button class="btn secondary" data-action="plan-baseline">Replace saved plan with today's projection</button></div></section>
       <div class="banner warn">${DISCLAIMER}</div>`;
   }
 
@@ -210,6 +325,17 @@ export function createPlanUi(deps) {
           <label>Withdrawal rate (%)${f('withdrawalPct', p.withdrawalPct, 0.1, 1, 15)}</label>
           <label>Stock and bond correlation${f('assumptions.corr', a.corr, 0.1, -1, 1)}</label></div>
         <div class="row"><button class="btn secondary" data-action="plan-reset">Reset market assumptions</button></div></section>
+      <section class="card form"><h2>Taxes (after-tax view)</h2>
+        <div class="plan-grid3"><label>Tax rate on Traditional withdrawals (%)${f('tax.retireRatePct', p.tax.retireRatePct, 1, 0, 60)}</label>
+          <label>Capital gains rate, taxable account (%)${f('tax.capGainsPct', p.tax.capGainsPct, 1, 0, 60)}</label>
+          <label>Yearly tax drag on taxable (%)${f('tax.dragPct', p.tax.dragPct, 0.1, 0, 5)}</label></div>
+        <p class="hint">Your average tax rate in retirement, not your top bracket. The drag is tax paid on dividends and interest each year in a taxable account. Defaults are placeholders: set them to what fits you.</p>
+        <div class="row"><button class="btn secondary" data-action="plan-reset-tax">Reset tax assumptions</button></div></section>
+      <section class="card form"><h2>Contribution limits (dollars per year)</h2>
+        <div class="scroll-x"><table class="t tight-table"><thead><tr><th>Year</th><th>IRA</th><th>IRA 50+ extra</th><th>401(k)</th><th>401(k) 50+ extra</th><th>401(k) 60-63 extra</th></tr></thead><tbody>
+          ${p.limits.map((l, i) => `<tr><td><input type="number" min="2000" max="2100" step="1" data-pf="limits.${i}.year" value="${l.year}" aria-label="Year"></td>${['ira', 'iraCatch50', 'k401', 'k401Catch50', 'k401Catch6063'].map((k) => `<td><input type="number" min="0" step="100" inputmode="decimal" data-pf="limits.${i}.${k}" data-dollars="1" value="${l[k] / 100}" aria-label="${k}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <p class="hint">From IRS announcements for 2026 and 2027. Verify them on irs.gov, and add a row each year when the IRS announces new numbers. The IRA limit covers all your IRAs together, and the 401(k) limit is what you defer, not what an employer adds. The 60-63 extra replaces the 50+ extra in those years.</p>
+        <div class="row"><button class="btn secondary" data-action="plan-limit-add">Add next year</button><button class="btn secondary" data-action="plan-reset-limits">Reset limits</button></div></section>
       <section class="card"><h2>How the simulation works</h2>
         <ul class="steps"><li>It plays out 1,000 possible futures month by month, with random good and bad markets drawn from the numbers above.</li>
           <li>Each month it adds your contributions, using the monthly amounts you entered, and takes out each fund's expense ratio.</li>
@@ -223,9 +349,9 @@ export function createPlanUi(deps) {
 
   ui.render = () => {
     if (ui.editing) return editorView();
-    const tabs = [['accounts', 'Accounts'], ['projection', 'Projection'], ['assumptions', 'Assumptions']]
+    const tabs = [['accounts', 'Accounts'], ['projection', 'Projection'], ['progress', 'Progress'], ['assumptions', 'Assumptions']]
       .map(([k, l]) => `<button class="btn small${ui.sub === k ? '' : ' secondary'}" data-action="plan-sub" data-sub="${k}"${ui.sub === k ? ' aria-current="true"' : ''}>${l}</button>`).join('');
-    return `<div class="row">${tabs}</div>${{ accounts: accountsView, projection: projectionView, assumptions: assumptionsView }[ui.sub]()}`;
+    return `<div class="row">${tabs}</div>${{ accounts: accountsView, projection: projectionView, progress: progressView, assumptions: assumptionsView }[ui.sub]()}`;
   };
 
   /* ---------- events (return true when handled) ---------- */
@@ -242,7 +368,27 @@ export function createPlanUi(deps) {
     const p = plan();
     if (act === 'plan-sub') { ui.sub = a.dataset.sub; deps.rerender(); return true; }
     if (act === 'plan-real') { ui.real = a.dataset.real === '1'; document.querySelector('#proj-out').innerHTML = resultsView(); return true; }
-    if (act === 'plan-new') {
+    const redrawResults = () => { document.querySelector('#proj-out').innerHTML = resultsView(); return true; };
+    if (act === 'plan-tax') { ui.afterTax = a.dataset.tax === '1'; return redrawResults(); }
+    if (act === 'plan-cmp-on') { ui.cmp = { retireAge: Math.min(90, p.retireAge + 3), extra: 200, stockPct: null, muDelta: 0 }; return redrawResults(); }
+    if (act === 'plan-cmp-off') { ui.cmp = null; return redrawResults(); }
+    if (act === 'plan-baseline') {
+      if (p.baseline && !(await deps.askConfirm('Replace your saved plan with today\'s projection? Past balances stay, but they will be measured against the new range.', 'Replace'))) return true;
+      const b = makeBaseline(p);
+      if (!b) { deps.toast('Add an account and check your ages first.'); return true; }
+      await save({ ...p, baseline: b });
+      deps.toast('Saved today\'s projection as your plan');
+    } else if (act === 'plan-reset-tax') {
+      await save({ ...p, tax: { ...DEFAULT_TAX } });
+      deps.toast('Tax assumptions reset to the defaults');
+    } else if (act === 'plan-reset-limits') {
+      await save({ ...p, limits: DEFAULT_LIMITS.map((l) => ({ ...l })) });
+      deps.toast('Contribution limits reset. Verify them on irs.gov.');
+    } else if (act === 'plan-limit-add') {
+      const last = p.limits[p.limits.length - 1] ?? DEFAULT_LIMITS[DEFAULT_LIMITS.length - 1];
+      await save({ ...p, limits: [...p.limits, { ...last, year: last.year + 1 }] });
+      deps.toast(`Added ${last.year + 1}, copied from ${last.year}. Update the amounts when the IRS announces them.`);
+    } else if (act === 'plan-new') {
       const acct = newAccount(p.accounts.some((x) => x.type === 'Roth IRA') ? 'Taxable brokerage' : 'Roth IRA');
       ui.editing = { isNew: true, draft: { ...acct, id: uuid().slice(0, 12), asOf: new Date().toISOString().slice(0, 10) } };
     } else if (act === 'plan-edit') {
@@ -262,13 +408,21 @@ export function createPlanUi(deps) {
       const d = ui.editing.draft;
       if (!d.name.trim()) { deps.toast('Give the account a name.'); return true; }
       const next = normalizePlan({ ...p, accounts: ui.editing.isNew ? [...p.accounts, d] : p.accounts.map((x) => (x.id === d.id ? d : x)) });
+      // Keep a history point whenever the balance changes, dated by the "as of" date (or today).
+      const saved = next.accounts.find((x) => x.id === d.id);
+      if (saved) {
+        const date = saved.asOf || new Date().toISOString().slice(0, 10);
+        const prev = next.history.filter((e) => e.acct === saved.id).pop();
+        if (!prev || prev.balance !== accountBalance(saved) || prev.date !== date) next.history = recordBalance(next.history, saved.id, date, accountBalance(saved));
+      }
+      if (!next.baseline) next.baseline = makeBaseline(next);
       await save(next);
       ui.editing = null; ui.sub = 'accounts';
       deps.toast('Account saved');
     } else if (act === 'plan-delete') {
       const d = ui.editing.draft;
       if (!(await deps.askConfirm(`Remove "${d.name || 'this account'}" from your plan? Your bank data is not affected.`, 'Remove'))) return true;
-      await save({ ...p, accounts: p.accounts.filter((x) => x.id !== d.id) });
+      await save({ ...p, accounts: p.accounts.filter((x) => x.id !== d.id), history: p.history.filter((e) => e.acct !== d.id) });
       ui.editing = null;
     } else if (act === 'plan-reset') {
       await save({ ...p, assumptions: { ...DEFAULT_ASSUMPTIONS } });
@@ -284,7 +438,12 @@ export function createPlanUi(deps) {
     const readNum = (fallback = 0) => { const n = parseFloat(t.value); return Number.isFinite(n) ? n : fallback; };
     if (ui.editing) {
       const d = ui.editing.draft;
-      if (t.dataset.d) { d[t.dataset.d] = t.type === 'number' ? readNum() : t.value; return true; }
+      if (t.dataset.d) {
+        if (t.dataset.dollars) d[t.dataset.d] = t.value === '' ? null : Math.max(0, Math.round(readNum() * 100));
+        else d[t.dataset.d] = t.type === 'number' ? readNum() : t.value;
+        if (t.dataset.redraw) deps.rerender();
+        return true;
+      }
       if (t.dataset.h !== undefined) {
         const h = d.holdings[+t.dataset.h];
         if (t.dataset.m !== undefined) {
@@ -298,6 +457,14 @@ export function createPlanUi(deps) {
         return true;
       }
       return false;
+    }
+    if (t.dataset.cmp) {
+      const f = t.dataset.cmp;
+      if (f === 'stockPct') ui.cmp.stockPct = t.value === '' ? null : Math.min(100, Math.max(0, readNum()));
+      else if (f === 'retireAge') ui.cmp.retireAge = Math.round(readNum(plan().retireAge));
+      else ui.cmp[f] = readNum();
+      document.querySelector('#proj-out').innerHTML = resultsView();
+      return true;
     }
     if (t.dataset.pf) {
       const next = JSON.parse(JSON.stringify(plan()));

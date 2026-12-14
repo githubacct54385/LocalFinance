@@ -103,3 +103,41 @@ export function fanChart({ rows, goal, age0, W = 640 }) {
   });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected portfolio value by age, showing the median and the likely range">${parts.join('')}</svg>`;
 }
+
+/**
+ * Progress chart: the band you planned (10th to 90th, middle half, median) from a saved baseline,
+ * with your actual balances drawn on top. years[i] = years since the baseline date, rows[i] = percentiles
+ * in cents, points = [{t (years since baseline), v (cents), label}].
+ */
+export function progressChart({ years, rows, points, startLabel, W = 640 }) {
+  const H = 280;
+  const pad = { l: 48, r: 14, t: 14, b: 38 };
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const T = Math.max(years[years.length - 1], 0.01);
+  const max = niceMax(Math.max(...rows.map((r) => r[4]), ...points.map((q) => q.v), 1) * 1.05);
+  const x = (t) => pad.l + (t / T) * iw;
+  const y = (v) => pad.t + ih - Math.min(Math.max(v, 0) / max, 1) * ih;
+  const f = (n) => n.toFixed(1);
+  const n = rows.length;
+  const band = (lo, hi) => `${rows.map((r, i) => `${i ? 'L' : 'M'}${f(x(years[i]))} ${f(y(r[hi]))}`).join('')}${rows.map((r, i) => `L${f(x(years[n - 1 - i]))} ${f(y(rows[n - 1 - i][lo]))}`).join('')}Z`;
+  const parts = [];
+  for (let i = 0; i <= 4; i++) {
+    const v = (max / 4) * i;
+    parts.push(`<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>`);
+    parts.push(`<text class="axis" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtCompactBig(v)}</text>`);
+  }
+  for (let i = 0; i < n; i++) {
+    if (n > 6 && i % Math.ceil(n / 6)) continue;
+    parts.push(`<text class="axis" x="${x(years[i])}" y="${H - 20}" text-anchor="middle">${i === 0 ? esc(startLabel) : `+${years[i]}y`}</text>`);
+  }
+  parts.push(`<path class="fan-band1" d="${band(0, 4)}"/><path class="fan-band2" d="${band(1, 3)}"/>`);
+  parts.push(`<path class="fan-median" d="${rows.map((r, i) => `${i ? 'L' : 'M'}${f(x(years[i]))} ${f(y(r[2]))}`).join('')}"/>`);
+  parts.push(`<line class="baseline" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>`);
+  if (points.length > 1) parts.push(`<path class="actual-line" d="${points.map((q, i) => `${i ? 'L' : 'M'}${f(x(q.t))} ${f(y(q.v))}`).join('')}"/>`);
+  points.forEach((q) => {
+    const tip = `${q.label}|Actual: ${fmtMoney(q.v, { whole: true })}`;
+    parts.push(`<g class="hit" data-tip="${esc(tip)}"><circle class="actual-dot" cx="${f(x(q.t))}" cy="${f(y(q.v))}" r="4"/></g>`);
+  });
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your actual balances compared with the range you planned">${parts.join('')}</svg>`;
+}
