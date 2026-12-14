@@ -635,6 +635,6 @@ async function load() {
   if (!S.rows.length) S.view = 'data';
   render();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => { /* offline cache is optional */ });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => { /* offline cache is optional */ });
   }
 })();

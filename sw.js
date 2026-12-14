@@ -1,7 +1,8 @@
 // Offline cache for the app shell only. It never touches your data (that is in IndexedDB).
-// Bump VERSION whenever any cached file changes so installed copies pick up the update.
+// App files are served network-first (bypassing the browser HTTP cache), so a normal reload always gets
+// the latest deploy. The cache is only the offline fallback. VERSION no longer needs bumping per deploy.
 
-const VERSION = 'lf-v12';
+const VERSION = 'lf-v13';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
@@ -10,8 +11,36 @@ const SHELL = [
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
+// If the network does not answer quickly, fall back to the cached copy instead of hanging.
+const NETWORK_TIMEOUT_MS = 4000;
+
+function fresh(request) {
+  // cache: 'no-cache' revalidates with the server, skipping GitHub Pages' 10 minute max-age.
+  const net = fetch(request, { cache: 'no-cache' });
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), NETWORK_TIMEOUT_MS));
+  return Promise.race([net, timeout]);
+}
+
+async function networkFirst(request) {
+  const cache = await caches.open(VERSION);
+  try {
+    const res = await fresh(request);
+    if (res && res.ok) cache.put(request, res.clone());
+    return res;
+  } catch (err) {
+    const hit = await cache.match(request, { ignoreSearch: true });
+    if (hit) return hit;
+    throw err;
+  }
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Precache with revalidation so the offline copy is never an old HTTP-cached file.
+  e.waitUntil(
+    caches.open(VERSION)
+      .then((c) => Promise.all(SHELL.map((u) => c.add(new Request(u, { cache: 'reload' })))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -25,7 +54,5 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)),
-  );
+  e.respondWith(networkFirst(e.request));
 });
