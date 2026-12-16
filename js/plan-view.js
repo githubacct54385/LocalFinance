@@ -10,10 +10,12 @@ import {
   planBalance, planYearly, allocation, ageNow, goalTarget,
   BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
   applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, newExpense, MAX_EXPENSES, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
+  newHealth, MEDICARE_AGE, MAX_PREMIUM_ROWS,
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
 import { parseHoldingsText, combineRows, matchHoldings, applyImport, feeSummary, MAX_IMPORT_CHARS } from './holdings-import.js';
 import { lifecycle, retirementSummary, sustainableSpending, expensesSummary } from './retirement.js';
+import { healthCostToday, healthNominal, ltcStress } from './health.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const money = (c) => fmtMoney(c, { whole: true });
@@ -370,6 +372,67 @@ export function createPlanUi(deps) {
 
   const sigOf = (p) => JSON.stringify({ ...p, baseline: null, history: null });
 
+  /** Healthcare inputs: the gap before Medicare, Medicare, a care scenario, and the dated premium table. */
+  function healthCard(p) {
+    const h = p.health;
+    const d = (path, v, step = 100) => `<input type="number" min="0" step="${step}" inputmode="decimal" data-pf="${path}" data-dollars="1" value="${v / 100}">`;
+    const gapWarn = h.enabled && p.retireAge < MEDICARE_AGE
+      ? `<div class="banner warn"><b>Coverage gap risk:</b> you plan to retire at ${p.retireAge}, ${MEDICARE_AGE - p.retireAge} year${MEDICARE_AGE - p.retireAge === 1 ? '' : 's'} before Medicare starts at ${MEDICARE_AGE}. Private or marketplace coverage in those years can cost a lot and is easy to underestimate. Get a real quote for your area.</div>` : '';
+    const body = h.enabled ? `${gapWarn}
+        <h3>While you work</h3>
+        <label>Your yearly cost for employer coverage, today's $ (for your information; it is not part of the retirement run)${d('health.workingCost', h.workingCost)}</label>
+        <h3>Retired before ${MEDICARE_AGE} (until Medicare)</h3>
+        <div class="plan-grid2"><label>Premiums per year, today's $${d('health.gap.premium', h.gap.premium)}</label>
+          <label>Out-of-pocket per year, today's $${d('health.gap.oop', h.gap.oop)}</label></div>
+        <h3>From ${MEDICARE_AGE} (Medicare)</h3>
+        <div class="plan-grid3"><label>Supplement or Advantage premium per year${d('health.medicare.supplement', h.medicare.supplement)}</label>
+          <label>Out-of-pocket per year${d('health.medicare.oop', h.medicare.oop)}</label>
+          <label>Part B + D per year (blank = standard table below)<input type="number" min="0" step="100" inputmode="decimal" data-pf="health.medicare.premiumOverride" data-dollars="1" value="${h.medicare.premiumOverride === null ? '' : h.medicare.premiumOverride / 100}" placeholder="standard"></label></div>
+        <p class="hint">Type a number in the last box if your own Part B and D premiums are higher, for example because of the income-based surcharge. Medicare itself does not cover most long-term care.</p>
+        <label>Healthcare inflation (% a year)<input type="number" min="0" max="15" step="0.5" inputmode="decimal" data-pf="health.inflationPct" value="${h.inflationPct}"></label>
+        <p class="hint">Healthcare costs have usually risen faster than prices in general (your general inflation is ${p.inflationPct}%). All amounts above are today's prices and grow at this rate.</p>
+        <h3>Long-term care (a stress scenario)</h3>
+        <label class="check"><input type="checkbox" data-pf="health.ltc.enabled"${h.ltc.enabled ? ' checked' : ''}> Add a period of paid care to the plan</label>
+        ${h.ltc.enabled ? `<div class="plan-grid3"><label>Care starts at age<input type="number" min="40" max="110" step="1" inputmode="numeric" data-pf="health.ltc.startAge" value="${h.ltc.startAge}"></label>
+          <label>Years of care<input type="number" min="1" max="20" step="1" inputmode="numeric" data-pf="health.ltc.years" value="${h.ltc.years}"></label>
+          <label>Cost per year, today's $${d('health.ltc.cost', h.ltc.cost, 1000)}</label></div>
+          <label>Insurance premium per year, until care starts (optional)${d('health.ltc.premium', h.ltc.premium)}</label>
+          <p class="hint">This asks "what if I needed this much care", not "will I". Many people need none and some need much more. Insurance payouts are not modeled, so enter the care cost you would pay yourself.</p>` : ''}
+        <details><summary>Standard Medicare premiums by year</summary>
+          <div class="scroll-x"><table class="t tight-table"><thead><tr><th>Year</th><th>Part B (per month)</th><th>Part D (per month)</th></tr></thead><tbody>
+          ${h.premiums.map((r, i) => `<tr><td><input type="number" min="2000" max="2100" step="1" data-pf="health.premiums.${i}.year" value="${r.year}" aria-label="Year"></td><td>${d(`health.premiums.${i}.partB`, r.partB, 0.1)}</td><td>${d(`health.premiums.${i}.partD`, r.partD, 0.1)}</td></tr>`).join('')}</tbody></table></div>
+          <p class="hint">From CMS announcements for 2026. Verify them on medicare.gov and add a row each year. Your own Part D plan will differ. ${h.premiums.length >= MAX_PREMIUM_ROWS ? '' : '<button class="btn secondary small" data-action="plan-premium-add">+ Add a year</button>'}</p></details>` : '<p class="hint">Off: healthcare is not modeled, and spending is whatever you enter below. Turn it on to add the cost of health coverage before and after 65, kept separate from your other spending.</p>';
+    return `<section class="card form"><h2>Healthcare costs</h2>
+        <label class="check"><input type="checkbox" data-pf="health.enabled"${h.enabled ? ' checked' : ''}> Model healthcare costs separately</label>
+        ${h.enabled ? '<p class="hint">Healthcare is paid on top of your retirement spending, so leave it out of that number to avoid counting it twice. Defaults are placeholders, not quotes.</p>' : ''}${body}</section>`;
+  }
+
+  /** What covers spending, healthcare by age, and the care stress comparison. */
+  function healthResults(p, age, sum, opts) {
+    const hs = sum.health;
+    if (!hs) return '';
+    const ages = [...new Set([p.retireAge, Math.min(MEDICARE_AGE, p.retirement.endAge - 1), ...Array.from({ length: 12 }, (_, i) => Math.ceil(p.retireAge / 5) * 5 + i * 5)])]
+      .filter((a) => a >= p.retireAge && a < p.retirement.endAge).sort((a, b) => a - b);
+    const infl = 1 + p.inflationPct / 100;
+    const row = (a) => {
+      const c = healthCostToday(p, a);
+      const real = healthNominal(p, age, a) / infl ** (a - age); // today's dollars
+      const scale = c.total ? real / c.total : 0;
+      const part = (v) => (v ? money(v * scale) : '—');
+      return `<tr><td>${a}</td><td class="num">${part(c.gap)}</td><td class="num">${part(c.medicare)}</td><td class="num">${part(c.ltc + c.ltcPremium)}</td><td class="num"><b>${money(real)}</b></td></tr>`;
+    };
+    const stress = ltcStress(p, (pl) => lifecycle(pl, opts));
+    const pc = (v) => Math.round(v * 100) + '%';
+    return `<section class="card"><h2>Healthcare in retirement</h2>
+        <ul class="steps"><li>Year you retire (${p.retireAge}): <b>${money(hs.atRetire)}</b> a year, in today's dollars</li>
+          ${hs.gapYears ? `<li><b>${hs.gapYears} year${hs.gapYears === 1 ? '' : 's'} before Medicare</b>: about ${money(hs.gapTotal)} in total, ${money(hs.gapCostYear)} the first year</li>` : `<li>No gap: you retire at or after ${MEDICARE_AGE}</li>`}
+          <li>Added up from ${p.retireAge} to ${p.retirement.endAge}: about ${money(hs.lifetime)}, in today's dollars</li>
+          ${hs.workingCost ? `<li>While working you pay about ${money(hs.workingCost)} a year for employer coverage (not in the retirement run)</li>` : ''}</ul>
+        ${stress ? `<p><b>Care stress test:</b> ${hs.careYear ? `${p.health.ltc.years} years of care from ${p.health.ltc.startAge} (about ${money(hs.careYear)} the first year, today's dollars)` : ''} moves the chance the money lasts from <b>${pc(stress.chanceWithout)}</b> without care to <b>${pc(stress.chanceWith)}</b> with it. This is a what-if, not a prediction.</p>` : ''}
+        <details><summary>Healthcare by age</summary><div class="scroll-x"><table class="t"><thead><tr><th>Age</th><th class="num">Before Medicare</th><th class="num">Medicare</th><th class="num">Care</th><th class="num">Total</th></tr></thead><tbody>${ages.map(row).join('')}</tbody></table></div>
+        <p class="hint">Today's dollars, including healthcare costs rising faster than general inflation. A real year varies a lot with your health.</p></details></section>`;
+  }
+
   function expensesCard(p, age, opts, success) {
     if (!p.expenses.length && !p.reserve.amount && !p.reserve.topUp) return '';
     const e = expensesSummary(p, age, opts, success);
@@ -427,6 +490,7 @@ export function createPlanUi(deps) {
       <section class="card"><div class="row between"><h2>Other income</h2><button class="btn small" data-action="plan-income-add"${p.income.length >= MAX_INCOME ? ' disabled' : ''}>+ Add income</button></div>
         <p class="hint">${p.income.length ? 'Other income lowers what your investments must pay.' : 'Social Security, a pension, or part-time work. Type in the estimate from your own statement, in today\'s dollars. Nothing is looked up for you.'}</p>${incomeRows}</section>
       ${expenseCards}
+      ${healthCard(p)}
       <section class="card form"><h2>Glide path: shift toward bonds over time</h2>
         <label class="check"><input type="checkbox" data-pf="glide.enabled"${g.enabled ? ' checked' : ''}> Move money from stocks to bonds as I get older</label>
         ${g.enabled ? `<div class="plan-grid2">
@@ -477,15 +541,17 @@ export function createPlanUi(deps) {
           ${tableYears.map((y) => `<tr><td>${age + y}${y === sim.accYears ? ' (retire)' : ''}</td>${rows[y].map((v) => `<td class="num">${money(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details></section>
       <section class="card"><h2>What covers spending at ${p.retireAge}</h2>
         <ul class="steps"><li>Spending: ${money(sum.spending)} a year (today's dollars)</li>${incomeLines}
+          ${sum.health ? `<li>Healthcare: ${money(sum.health.atRetire)} a year (separate, added on top)</li>` : ''}
           <li><b>From your investments: ${money(sum.fromPortfolio)} a year</b></li></ul>
         <p class="hint">Rule-of-thumb check: ${sum.withdrawalRate === null ? 'there is no typical balance to compare with.' : `taking ${(sum.withdrawalRate * 100).toFixed(1)}% of the typical balance in year one. Many planners treat about 4% as a starting point for a 30-year retirement, and less for a longer one. This is a rule of thumb, not a guarantee.`}
           Other income that starts after you retire is not counted in this first year, but it is in the simulation.</p></section>
+      ${healthResults(p, age, sum, opts)}
       ${expensesCard(p, age, opts, sim.success)}
       <section class="card"><h2>How much could you spend?</h2>
         ${sust ? `<ul class="steps"><li>With a 90% chance the money lasts: about <b>${money(sust.s90)}</b> a year</li><li>With a 75% chance: about <b>${money(sust.s75)}</b> a year</li><li>With a 50% chance: about <b>${money(sust.s50)}</b> a year</li></ul>
           <p class="hint">Today's dollars, rising with inflation, with the same assumptions and other income as above. Higher spending means a lower chance.</p>` : '<p class="hint">Find the yearly spending that gives a 90%, 75%, or 50% chance of the money lasting to your plan-until age.</p>'}
         <button class="btn secondary" data-action="plan-sustain">${sust ? 'Recalculate' : 'Calculate'}</button></section>
-      <div class="banner warn">${DISCLAIMER} Retirement results also depend on how long you live, what you spend, taxes, health costs, and the order of good and bad years, none of which a model can know.</div>`;
+      <div class="banner warn">${DISCLAIMER} Retirement results also depend on how long you live, what you spend, taxes, ${p.health.enabled ? 'how your health costs actually turn out' : 'health costs (not modeled while healthcare is off)'}, and the order of good and bad years, none of which a model can know.</div>`;
   }
 
   /* ---------- assumptions ---------- */
@@ -561,9 +627,14 @@ export function createPlanUi(deps) {
     if (act === 'plan-income-del') { await save({ ...p, income: p.income.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
     if (act === 'plan-expense-add') { await save({ ...p, expenses: [...p.expenses, { ...newExpense(), id: uuid().slice(0, 12) }] }); deps.rerender(); return true; }
     if (act === 'plan-expense-del') { await save({ ...p, expenses: p.expenses.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
+    if (act === 'plan-premium-add') {
+      const last = p.health.premiums.at(-1);
+      await save({ ...p, health: { ...p.health, premiums: [...p.health.premiums, { year: (last?.year ?? new Date().getFullYear()) + 1, partB: last?.partB ?? 0, partD: last?.partD ?? 0 }] } });
+      deps.rerender(); return true;
+    }
     if (act === 'plan-spend-from-goal') { await save({ ...p, retirement: { ...p.retirement, spending: p.goal.income } }); deps.rerender(); return true; }
     if (act === 'plan-reset-retirement') {
-      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [], expenses: [], reserve: { amount: 0, topUp: 0 } });
+      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [], expenses: [], reserve: { amount: 0, topUp: 0 }, health: newHealth() });
       deps.toast('Retirement settings reset'); deps.rerender(); return true;
     }
     const redrawResults = () => { document.querySelector('#proj-out').innerHTML = resultsView(); return true; };
@@ -696,7 +767,7 @@ export function createPlanUi(deps) {
     }
     if (t.dataset.pf) {
       const next = JSON.parse(JSON.stringify(plan()));
-      const raw = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' || t.type === 'text' ? t.value : t.value === '' && /^(glide\.startStockPct|expenses\.\d+\.untilAge)$/.test(t.dataset.pf) ? null : readNum();
+      const raw = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' || t.type === 'text' ? t.value : t.value === '' && /^(glide\.startStockPct|expenses\.\d+\.untilAge|health\.medicare\.premiumOverride)$/.test(t.dataset.pf) ? null : readNum();
       setPath(next, t.dataset.pf, t.dataset.dollars && raw !== null ? Math.round(raw * 100) : raw);
       const clean = normalizePlan(next);
       await save(clean);

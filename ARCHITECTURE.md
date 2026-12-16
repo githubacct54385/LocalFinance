@@ -195,3 +195,7 @@ installable to the iOS Home Screen.
 ## Plan phase 3: retirement
 
 `js/retirement.js` runs one Monte Carlo from today to the plan-until age: contributions until retirement (same random numbers as `projection.js`, so the balance at retirement matches when the glide path is off), then inflation-adjusted withdrawals less other income. A path runs out the first month it cannot cover the need. The glide path rebalances each account's stock and bond money yearly along a straight line. Plan data is v3 (`retirement`, `income`, `glide`); v2 plans and backups load with defaults. No network use. Withdrawals are before tax; rebalancing is assumed tax-free.
+
+## Plan phase 5: healthcare costs
+
+`js/health.js` (pure functions) adds healthcare to the retirement run when `plan.health.enabled` (off by default, so older plans give the same results). Per year of age from retirement: the pre-65 gap (premium plus out-of-pocket), then from 65 Medicare (Part B + D from a dated, editable premium table or an override, plus supplement and out-of-pocket), plus an optional long-term care scenario (care cost for N years from an age, with an optional insurance premium paid until care starts). Costs are in today's dollars and grow at `health.inflationPct`, separate from general inflation. `lifecycle` adds the monthly amount to the need on top of retirement spending. Plan data is v5 (`health`); v4 and older plans load with healthcare off. No network use.

@@ -111,6 +111,7 @@ reload picks up each deploy (no hard refresh). Add new files to `SHELL` in `sw.j
 - Restore replaces rather than merges. A merge-by-key restore would make two-way use safer.
 - No sync between devices, by design: it would need a server or cloud account.
 - Plan tab, Retirement sub-tab (phase 3): retirement spending, other income (Social Security, pension), a glide path from stocks to bonds, and the estimated chance the money lasts. Estimates, not financial advice.
+- Healthcare costs (plan data v5): an optional, separate line in the retirement run: the gap between retiring and Medicare at 65, Medicare premiums and out-of-pocket costs, a long-term care what-if, and a healthcare inflation rate that is separate from general inflation. Default premiums are an editable, dated table; verify them on medicare.gov. Estimates, not financial advice.
 - Ideas: optional passcode lock with on-device encryption, split transactions, budgets and goals.
 
 ## License
