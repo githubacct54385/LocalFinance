@@ -3,21 +3,24 @@
 // Money is integer cents, like the rest of the app. Percentages are plain numbers (7 means 7%).
 
 export const KINDS = { stock: 'Stock fund', bond: 'Bond fund', mm: 'Money market fund', cash: 'Cash / savings' };
-export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'Roth 401(k)', 'HSA', '529', 'Other'];
+export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'Roth 401(k)', 'HSA', '529 education', 'Other'];
 
 /**
  * How each account type is treated in the after-tax view.
  *  free: withdrawals assumed tax-free (Roth accounts; HSA used for medical costs)
  *  pretax: every dollar is taxed at the retirement tax rate when withdrawn
  *  taxable: gains above cost basis are taxed at the capital gains rate, plus a yearly tax drag
+ *  edu: 529 education savings, counted in full because growth is tax-free when spent on qualified education.
+ *      Non-qualified withdrawals tax and penalize the earnings, which this estimate ignores. Earmarked for
+ *      education, so the retirement run leaves it out.
  *  asis: counted as is, because the app cannot know
  */
 export const TAX_BUCKET = {
-  'Roth IRA': 'free', 'Roth 401(k)': 'free', HSA: 'free', '529': 'free',
+  'Roth IRA': 'free', 'Roth 401(k)': 'free', HSA: 'free',
   'Traditional IRA': 'pretax', '401(k)': 'pretax',
-  'Taxable brokerage': 'taxable', Other: 'asis',
+  'Taxable brokerage': 'taxable', '529 education': 'edu', Other: 'asis',
 };
-export const BUCKETS = { free: 'Tax-free (Roth, HSA)', pretax: 'Tax-deferred (Traditional IRA, 401(k))', taxable: 'Taxable brokerage', asis: 'Other' };
+export const BUCKETS = { free: 'Tax-free (Roth, HSA)', pretax: 'Tax-deferred (Traditional IRA, 401(k))', taxable: 'Taxable brokerage', edu: '529 (education)', asis: 'Other' };
 export const DEFAULT_TAX = { retireRatePct: 15, capGainsPct: 15, dragPct: 0.3 };
 
 /**

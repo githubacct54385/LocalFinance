@@ -89,3 +89,11 @@ test('summary totals payments and compares the chance with and without', () => {
   assert.equal(s.chanceWithout, 1);
   assert.equal(expensesSummary(base, 35, opts, 1).chanceWithout, null);
 });
+
+test('an expense paid from a 529 uses that account first and the rest falls on the portfolio', () => {
+  const edu = { ...acct('e', 300000), type: '529 education' };
+  const base = planWith([acct('a', 1000000), edu]);
+  const sim = (amount) => lifecycle({ ...base, expenses: [exp({ amount, startAge: 40, source: 'e' })] }, { age: 35 });
+  assert.equal(sim(200000).percentiles[6][2], 1000000); // fully covered by the 529
+  assert.equal(sim(500000).percentiles[6][2], 800000); // 200k beyond the 529's 300k comes from the portfolio
+});

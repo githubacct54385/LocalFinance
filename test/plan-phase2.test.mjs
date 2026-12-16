@@ -199,3 +199,13 @@ test('phase 2 screens carry the disclaimer and keep to the CSP rules', () => {
   const charts = readFileSync(new URL('../js/charts.js', import.meta.url), 'utf8');
   assert.doesNotMatch(charts, /\sstyle=/);
 });
+
+test('529 account: own bucket, counted in full after tax, loads from a backup, unknown types still become Other', () => {
+  assert.equal(TAX_BUCKET['529 education'], 'edu');
+  assert.equal(afterTaxValue('edu', 1000, 0, { retireRatePct: 20, capGainsPct: 15, dragPct: 0 }), 1000);
+  const p = flat(planWith([acct('529 education', [holding({ balance: 1000000 })])]));
+  const r = simulate(p, { years: 5, paths: 10, afterTax: true });
+  assert.equal(Object.keys(r.bucketMedians).join(), 'edu');
+  assert.equal(normalizePlan(JSON.parse(JSON.stringify(p))).accounts[0].type, '529 education');
+  assert.equal(normalizePlan({ accounts: [{ ...acct('Other', [holding()]) }] }).accounts[0].type, 'Other');
+});

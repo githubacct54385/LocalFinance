@@ -19,13 +19,13 @@
 //    you need to withdraw, before tax.
 //  - Planned expenses (plan.expenses) are paid in the first month of the year they fall in, in today's dollars
 //    inflated to that year. An expense paid from an account takes from that account first and from the rest of
-//    the portfolio for any shortfall. One paid from "outside" savings never touches the portfolio. The reserve
+//    the portfolio for any shortfall. One marked as paid by outside savings never touches the portfolio. The reserve
 //    (plan.reserve) is a floor: a month's spending or expense that would take the portfolio below it counts as
 //    running out of money, so the reserve is never spent.
 //  - Money runs out the first month the portfolio cannot cover that month's need. Later months stay at zero.
 
 import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
-import { stockShare } from './plan.js';
+import { stockShare, TAX_BUCKET } from './plan.js';
 
 /**
  * Years from today (0 = this year) in which an expense is paid, each in the first month of that year.
@@ -80,7 +80,7 @@ export function glideShare(plan, atAge, startShare) {
  * only bond funds) get an empty fund of the other kind with the account's average expense ratio.
  */
 function lifeHoldings(plan) {
-  const hs = holdingsFor(plan);
+  const hs = holdingsFor(plan).filter((h) => h.bucket !== 'edu'); // 529 money is earmarked for education
   if (!plan.glide.enabled) return hs;
   const extra = [];
   for (const id of new Set(hs.map((h) => h.acct))) {
@@ -106,7 +106,7 @@ function lifeHoldings(plan) {
  */
 export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, spending = plan.retirement.spending } = {}) {
   const endAge = plan.retirement.endAge;
-  if (!plan.accounts.some((a) => a.holdings.length)) return { ok: false, reason: 'no-accounts' };
+  if (!plan.accounts.some((a) => a.holdings.length && TAX_BUCKET[a.type] !== 'edu')) return { ok: false, reason: 'no-accounts' };
   if (!(endAge > plan.retireAge)) return { ok: false, reason: 'end-before-retire' };
   const years = Math.min(MAX_PLAN_YEARS, endAge - age);
   const accYears = Math.max(0, Math.min(years, plan.retireAge - age));
@@ -139,10 +139,21 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
 
   // Planned expenses by year: nominal dollars taken from the whole portfolio, and per account (account first).
   const expAt = Array.from({ length: years }, () => []);
+  // 529 accounts are left out of the run, so an expense paid from one uses that account's balance as it is today
+  // (no growth or contributions assumed) and only the part beyond it falls on the rest of the portfolio.
+  const eduPool = new Map(plan.accounts.filter((a) => TAX_BUCKET[a.type] === 'edu').map((a) => [a.id, a.holdings.reduce((t, h) => t + h.balance, 0)]));
+  const due = [];
   for (const it of plan.expenses ?? []) {
     if (it.source === 'outside' || !(it.amount > 0)) continue;
+    for (const y of expenseYears(it, plan, age, years)) due.push({ y, it });
+  }
+  due.sort((a, b) => a.y - b.y);
+  for (const { y, it } of due) {
+    let amt = it.amount * infl ** y;
+    if (eduPool.has(it.source)) { const use = Math.min(amt, eduPool.get(it.source)); eduPool.set(it.source, eduPool.get(it.source) - use); amt -= use; }
+    if (amt <= 0) continue;
     const idx = it.source === 'portfolio' ? [] : hs.map((h, i) => (h.acct === it.source ? i : -1)).filter((i) => i >= 0);
-    for (const y of expenseYears(it, plan, age, years)) expAt[y].push({ amt: it.amount * infl ** y, idx });
+    expAt[y].push({ amt, idx });
   }
 
   // Groups for the yearly glide-path rebalance.
