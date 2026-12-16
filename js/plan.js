@@ -3,7 +3,7 @@
 // Money is integer cents, like the rest of the app. Percentages are plain numbers (7 means 7%).
 
 export const KINDS = { stock: 'Stock fund', bond: 'Bond fund', mm: 'Money market fund', cash: 'Cash / savings' };
-export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'Roth 401(k)', 'HSA', 'Other'];
+export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA', '401(k)', 'Roth 401(k)', 'HSA', '529', 'Other'];
 
 /**
  * How each account type is treated in the after-tax view.
@@ -13,7 +13,7 @@ export const ACCOUNT_TYPES = ['Roth IRA', 'Taxable brokerage', 'Traditional IRA'
  *  asis: counted as is, because the app cannot know
  */
 export const TAX_BUCKET = {
-  'Roth IRA': 'free', 'Roth 401(k)': 'free', HSA: 'free',
+  'Roth IRA': 'free', 'Roth 401(k)': 'free', HSA: 'free', '529': 'free',
   'Traditional IRA': 'pretax', '401(k)': 'pretax',
   'Taxable brokerage': 'taxable', Other: 'asis',
 };
@@ -40,6 +40,20 @@ export const DEFAULT_GLIDE = { enabled: false, fromAge: 50, toAge: 65, startStoc
 
 export function newIncome() {
   return { id: '', name: '', amount: 0, startAge: 67, cola: true };
+}
+
+/**
+ * Phase 4: planned one-off and repeating expenses (a car, a child's college) and a reserve to keep untouched.
+ * expense: { id, name, amount (cents, today's dollars, per payment), startAge, years (consecutive yearly payments,
+ *   1 = a one-off, 4 = four years of tuition), repeatEvery (years between starts, 0 = never repeats),
+ *   untilAge (last age a payment may start, null = your plan-until age), source ('portfolio' = any account,
+ *   an account id = that account first, 'outside' = paid from savings the plan does not track) }
+ * reserve: { amount (cents, today's dollars) kept untouched, topUp (cents a year, today's dollars, added to the target) }
+ */
+export const MAX_EXPENSES = 30;
+export const DEFAULT_RESERVE = { amount: 0, topUp: 0 };
+export function newExpense() {
+  return { id: '', name: '', amount: 0, startAge: 40, years: 1, repeatEvery: 0, untilAge: null, source: 'portfolio' };
 }
 
 export const MAX_HISTORY = 2000;
@@ -70,7 +84,7 @@ export function newAccount(type = 'Taxable brokerage') {
 
 export function defaultPlan(now = new Date()) {
   return {
-    v: 3,
+    v: 4,
     birthYear: now.getFullYear() - 35,
     retireAge: 65,
     inflationPct: 2.5,
@@ -83,6 +97,8 @@ export function defaultPlan(now = new Date()) {
     history: [], // { acct, date 'YYYY-MM-DD', balance (cents) }: each balance you entered, kept for the progress chart
     retirement: { ...DEFAULT_RETIREMENT }, // spending is cents a year in today's dollars
     income: [], // other income in retirement: { id, name, amount (cents a year, today's dollars), startAge, cola }
+    expenses: [], // planned expenses, see newExpense()
+    reserve: { ...DEFAULT_RESERVE }, // money to keep untouched
     glide: { ...DEFAULT_GLIDE }, // stock share of stocks+bonds shifts from startStockPct (null = what you hold now) to endStockPct
     baseline: null, // { date, age, start, rows: [[10th, 25th, median, 75th, 90th] nominal cents, per year] }
   };
@@ -142,7 +158,7 @@ export function normalizePlan(raw, now = new Date()) {
   const retireAge = Math.round(clamp(raw.retireAge, 30, 90, base.retireAge));
   const fromAge = Math.round(clamp(gl.fromAge, 18, 110, DEFAULT_GLIDE.fromAge));
   return {
-    v: 3,
+    v: 4,
     birthYear: Math.round(clamp(raw.birthYear, 1900, now.getFullYear(), base.birthYear)),
     retireAge,
     inflationPct: clamp(raw.inflationPct, 0, 15, base.inflationPct),
@@ -188,6 +204,21 @@ export function normalizePlan(raw, now = new Date()) {
       startAge: Math.round(clamp(x?.startAge, 40, 100, 67)),
       cola: x?.cola !== false,
     })),
+    expenses: (Array.isArray(raw.expenses) ? raw.expenses : []).slice(0, MAX_EXPENSES).map((x, i) => {
+      const years = Math.round(clamp(x?.years, 1, 40, 1));
+      const rep = Math.round(clamp(x?.repeatEvery, 0, 60, 0));
+      return {
+        id: str(x?.id, 40) || `e${i}`,
+        name: str(x?.name, 80),
+        amount: cents(x?.amount),
+        startAge: Math.round(clamp(x?.startAge, 0, 110, 40)),
+        years,
+        repeatEvery: rep === 0 ? 0 : Math.max(rep, years),
+        untilAge: x?.untilAge == null || x.untilAge === '' ? null : Math.round(clamp(x.untilAge, 0, 110, 110)),
+        source: str(x?.source, 40) || 'portfolio',
+      };
+    }),
+    reserve: { amount: cents(raw.reserve?.amount), topUp: cents(raw.reserve?.topUp) },
     glide: {
       enabled: gl.enabled === true,
       fromAge,
