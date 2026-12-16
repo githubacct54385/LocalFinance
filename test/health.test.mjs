@@ -17,8 +17,8 @@ function planWith(healthOver = {}, over = {}) {
 }
 
 test('old plans load with healthcare off, and bad healthcare values are cleaned', () => {
-  const n = normalizePlan({ v: 4, accounts: [] }, NOW);
-  assert.equal(n.v, 5);
+  const n = normalizePlan({ v: 5, accounts: [] }, NOW);
+  assert.equal(n.v, 6);
   assert.equal(n.health.enabled, false);
   assert.deepEqual(n.health.premiums, [{ year: 2026, partB: 20290, partD: 3899 }]);
   assert.equal(n.health.inflationPct, 5);
@@ -133,4 +133,16 @@ test('the summary adds healthcare to what the investments must pay', () => {
   const off = retirementSummary({ ...p, health: { ...p.health, enabled: false } }, sim, 35, YEAR);
   assert.equal(off.fromPortfolio, 3000000);
   assert.equal(off.health, null);
+});
+
+test('a v5 plan with housing keeps it and gains healthcare (off), and housing and healthcare add together', () => {
+  const n = normalizePlan({ v: 5, accounts: [], housing: { type: 'rent', rentMonthly: 100000, rentGrowthPct: 0 } }, NOW);
+  assert.equal(n.v, 6);
+  assert.equal(n.housing.type, 'rent');
+  assert.equal(n.health.enabled, false);
+  const p = planWith({ gap: { premium: 1200000, oop: 0 }, medicare: { supplement: 0, oop: 0, premiumOverride: 0 } });
+  p.housing = { ...p.housing, type: 'rent', rentMonthly: 100000, rentGrowthPct: 0 };
+  const sim = lifecycle(p, { age: 35, year: YEAR });
+  // first retirement year (age 60): $12,000 rent + $12,000 healthcare
+  assert.ok(Math.abs(sim.percentiles[26][2] - (1e9 - 2400000)) < 1, `${sim.percentiles[26][2]}`);
 });

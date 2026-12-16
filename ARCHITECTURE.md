@@ -34,6 +34,7 @@ rule or detection improvement applies retroactively to everything you have alrea
 | `js/categories.js` | Merchant normalization, keyword and user rules | yes |
 | `js/analysis.js` | Classify rows; monthly, category, and merchant summaries | yes |
 | `js/recurring.js` | Detect subscriptions, bills, income, and recurring investing | yes |
+| `js/social-security.js` | Work-credit check, full retirement age, claim-age benefit factors, break-even age, and the Other income entry (user-entered estimate, nothing stored but that entry) | yes |
 | `js/plan.js` | Investment plan model: accounts, holdings, assumptions, validation of stored or imported plans | yes |
 | `js/holdings-import.js` | Parse a brokerage positions CSV or pasted table, match rows to holdings, preview and apply balance and expense ratio changes | yes |
 | `js/projection.js` | Monte Carlo and steady-return projection engine (seeded, so results are repeatable) | yes |
@@ -196,6 +197,10 @@ installable to the iOS Home Screen.
 
 `js/retirement.js` runs one Monte Carlo from today to the plan-until age: contributions until retirement (same random numbers as `projection.js`, so the balance at retirement matches when the glide path is off), then inflation-adjusted withdrawals less other income. A path runs out the first month it cannot cover the need. The glide path rebalances each account's stock and bond money yearly along a straight line. Plan data is v3 (`retirement`, `income`, `glide`); v2 plans and backups load with defaults. No network use. Withdrawals are before tax; rebalancing is assumed tax-free.
 
+## Housing (plan data v5)
+
+`js/housing.js` turns `plan.housing` (rent, or a mortgage and ownership costs) into monthly nominal costs. `lifecycle` adds them to each retirement month's need, so a mortgage stops at its payoff month while tax, insurance, HOA and upkeep keep rising with inflation. With housing on, `retirement.spending` means everything except housing. Type `none` (the default, and what older plans and backups load as) changes nothing. `normalizePlan` clamps every housing field. Home value only sizes upkeep and is never spendable. No network use.
+
 ## Plan phase 5: healthcare costs
 
-`js/health.js` (pure functions) adds healthcare to the retirement run when `plan.health.enabled` (off by default, so older plans give the same results). Per year of age from retirement: the pre-65 gap (premium plus out-of-pocket), then from 65 Medicare (Part B + D from a dated, editable premium table or an override, plus supplement and out-of-pocket), plus an optional long-term care scenario (care cost for N years from an age, with an optional insurance premium paid until care starts). Costs are in today's dollars and grow at `health.inflationPct`, separate from general inflation. `lifecycle` adds the monthly amount to the need on top of retirement spending. Plan data is v5 (`health`); v4 and older plans load with healthcare off. No network use.
+`js/health.js` (pure functions) adds healthcare to the retirement run when `plan.health.enabled` (off by default, so older plans give the same results). Per year of age from retirement: the pre-65 gap (premium plus out-of-pocket), then from 65 Medicare (Part B + D from a dated, editable premium table or an override, plus supplement and out-of-pocket), plus an optional long-term care scenario (care cost for N years from an age, with an optional insurance premium paid until care starts). Costs are in today's dollars and grow at `health.inflationPct`, separate from general inflation. `lifecycle` adds the monthly amount to the need on top of retirement spending. Plan data is v6 (`health`); v5 and older plans load with healthcare off. No network use.

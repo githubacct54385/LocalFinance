@@ -90,6 +90,19 @@ export function newExpense() {
   return { id: '', name: '', amount: 0, startAge: 40, years: 1, repeatEvery: 0, untilAge: null, source: 'portfolio' };
 }
 
+/**
+ * Housing (plan data v5). type 'none' keeps retirement spending as one flat number, as before.
+ * With rent, a mortgage or an owned home, `retirement.spending` means everything except housing and the housing
+ * cost is added on top. Dollar fields are cents; rent, tax, insurance, upkeep and HOA are today's dollars, the mortgage
+ * payment is a fixed monthly amount. See housing.js for the math.
+ */
+export const DEFAULT_HOUSING = {
+  type: 'none', rentMonthly: 0, rentGrowthPct: 3,
+  balance: 0, ratePct: 6, payment: 0,
+  propertyTax: 0, insurance: 0, upkeepMode: 'pct', upkeepPct: 1, upkeepAmount: 0, hoa: 0,
+  homeValue: 0, appreciationPct: 3,
+};
+
 export const MAX_HISTORY = 2000;
 export const MAX_BASELINE_YEARS = 61;
 
@@ -118,7 +131,7 @@ export function newAccount(type = 'Taxable brokerage') {
 
 export function defaultPlan(now = new Date()) {
   return {
-    v: 5,
+    v: 6,
     birthYear: now.getFullYear() - 35,
     retireAge: 65,
     inflationPct: 2.5,
@@ -132,6 +145,7 @@ export function defaultPlan(now = new Date()) {
     retirement: { ...DEFAULT_RETIREMENT }, // spending is cents a year in today's dollars
     income: [], // other income in retirement: { id, name, amount (cents a year, today's dollars), startAge, cola }
     expenses: [], // planned expenses, see newExpense()
+    housing: { ...DEFAULT_HOUSING }, // rent or mortgage and ownership costs, see DEFAULT_HOUSING
     reserve: { ...DEFAULT_RESERVE }, // money to keep untouched
     glide: { ...DEFAULT_GLIDE }, // stock share of stocks+bonds shifts from startStockPct (null = what you hold now) to endStockPct
     health: newHealth(), // healthcare costs, see newHealth()
@@ -223,6 +237,27 @@ function normalizeHolding(h, i) {
   };
 }
 
+function normalizeHousing(raw) {
+  const x = raw && typeof raw === 'object' ? raw : {};
+  const D = DEFAULT_HOUSING;
+  return {
+    type: ['rent', 'mortgage', 'owned'].includes(x.type) ? x.type : 'none',
+    rentMonthly: cents(x.rentMonthly),
+    rentGrowthPct: clamp(x.rentGrowthPct, 0, 20, D.rentGrowthPct),
+    balance: cents(x.balance),
+    ratePct: clamp(x.ratePct, 0, 25, D.ratePct),
+    payment: cents(x.payment),
+    propertyTax: cents(x.propertyTax),
+    insurance: cents(x.insurance),
+    upkeepMode: x.upkeepMode === 'amount' ? 'amount' : 'pct',
+    upkeepPct: clamp(x.upkeepPct, 0, 10, D.upkeepPct),
+    upkeepAmount: cents(x.upkeepAmount),
+    hoa: cents(x.hoa),
+    homeValue: cents(x.homeValue),
+    appreciationPct: clamp(x.appreciationPct, -5, 15, D.appreciationPct),
+  };
+}
+
 /** Sanitize a plan from storage or from a backup file (which is outside input). Never throws. */
 export function normalizePlan(raw, now = new Date()) {
   const base = defaultPlan(now);
@@ -234,7 +269,7 @@ export function normalizePlan(raw, now = new Date()) {
   const retireAge = Math.round(clamp(raw.retireAge, 30, 90, base.retireAge));
   const fromAge = Math.round(clamp(gl.fromAge, 18, 110, DEFAULT_GLIDE.fromAge));
   return {
-    v: 5,
+    v: 6,
     birthYear: Math.round(clamp(raw.birthYear, 1900, now.getFullYear(), base.birthYear)),
     retireAge,
     inflationPct: clamp(raw.inflationPct, 0, 15, base.inflationPct),
@@ -295,6 +330,7 @@ export function normalizePlan(raw, now = new Date()) {
       };
     }),
     reserve: { amount: cents(raw.reserve?.amount), topUp: cents(raw.reserve?.topUp) },
+    housing: normalizeHousing(raw.housing),
     glide: {
       enabled: gl.enabled === true,
       fromAge,

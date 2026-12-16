@@ -9,11 +9,13 @@ import {
   newAccount, newHolding, normalizePlan, accountBalance, accountYearly, holdingYearly,
   planBalance, planYearly, allocation, ageNow, goalTarget,
   BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
-  applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, newExpense, MAX_EXPENSES, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
+  applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, newExpense, MAX_EXPENSES, DEFAULT_GLIDE, DEFAULT_RETIREMENT, DEFAULT_HOUSING,
   newHealth, MEDICARE_AGE, MAX_PREMIUM_ROWS,
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
 import { parseHoldingsText, combineRows, matchHoldings, applyImport, feeSummary, MAX_IMPORT_CHARS } from './holdings-import.js';
+import { fullRetirementMonths, ageLabel, creditCheck, compareClaimAges, monthlyBenefit, incomeEntry, MIN_CLAIM_AGE, MAX_CLAIM_AGE } from './social-security.js';
+import { housingSummary } from './housing.js';
 import { lifecycle, retirementSummary, sustainableSpending, expensesSummary } from './retirement.js';
 import { healthCostToday, healthNominal, ltcStress } from './health.js';
 
@@ -32,7 +34,7 @@ export const DISCLAIMER = '<b>Estimates, not financial advice.</b> These are sim
  *   getInvesting(): active recurring investing rows from the bank data   rerender(), toast(msg), askConfirm(msg, label)
  */
 export function createPlanUi(deps) {
-  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null, imp: null };
+  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null, imp: null, ss: { est: null, claim: null, worked: null, cut: 0 } };
   const plan = () => deps.getPlan();
   const save = (p) => deps.savePlan(p);
 
@@ -444,6 +446,80 @@ export function createPlanUi(deps) {
         <p class="hint">An estimate from the same simulation, not advice. Real costs change, and these are only the amounts you typed.</p></section>`;
   }
 
+
+  /** The Social Security helper. Its inputs are kept only while the page is open: the plan stores just the Other income entry. */
+  function socialSecurityCard(p, age) {
+    const s = ui.ss;
+    const fra = fullRetirementMonths(p.birthYear);
+    const worked = s.worked ?? Math.max(0, age - 22);
+    const left = Math.max(0, p.retireAge - age);
+    const cr = creditCheck(worked, s.left ?? left);
+    const claim = s.claim ?? fra;
+    const est = s.est;
+    let body = '<p class="hint">Enter your estimated monthly benefit at full retirement age from your own statement to see the comparison.</p>';
+    if (est > 0) {
+      const cmp = compareClaimAges(est * 100, p.birthYear, s.cut);
+      const be = (x) => (x === null ? 'no break-even' : `about age ${x}`);
+      const chosen = monthlyBenefit(est * 100, p.birthYear, claim, s.cut);
+      body = `<div class="scroll-x"><table class="t"><thead><tr><th>Claim at</th><th>Per month</th><th>Per year</th></tr></thead><tbody>
+          ${cmp.rows.map((r) => `<tr><td>${r.label}</td><td>${money(r.monthly)}</td><td>${money(r.monthly * 12)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="hint">Waiting from 62 to ${ageLabel(fra)} pays more in total after ${be(cmp.breakEven.fraVs62)}, and waiting from there to 70 after ${be(cmp.breakEven.seventyVsFra)}. This ignores inflation adjustments and investment returns, and it says nothing about how long you will live.</p>
+        <p>Claiming at age ${Math.floor(claim / 12)}${claim % 12 ? ' and ' + (claim % 12) + ' months' : ''}: <b>${money(chosen)} a month</b>, ${money(chosen * 12)} a year in today's dollars.</p>
+        <div class="row"><button class="btn small" data-action="plan-ss-apply">Use this in my plan</button></div>
+        <p class="hint">Adds or updates a "Social Security" entry above. It starts at age ${Math.ceil(claim / 12)}, since the plan works in whole years, and rises with inflation.</p>`;
+    }
+    return `<section class="card form"><h2>Social Security helper</h2>
+        <div class="plan-grid3">
+          <label>Monthly benefit at full retirement age, today's $<input type="number" min="0" step="50" inputmode="decimal" data-ss="est" value="${est ?? ''}"></label>
+          <label>Claim at age (months allowed)<select data-ss="claim">${Array.from({ length: (MAX_CLAIM_AGE - MIN_CLAIM_AGE) * 12 + 1 }, (_, i) => MIN_CLAIM_AGE * 12 + i).filter((m) => m % 12 === 0 || m === fra).map((m) => `<option value="${m}"${m === claim ? ' selected' : ''}>${ageLabel(m)}${m === fra ? ' (full retirement age)' : ''}</option>`).join('')}</select></label>
+          <label>Benefit cut to test (%)<input type="number" min="0" max="100" step="5" inputmode="decimal" data-ss="cut" value="${s.cut}"></label></div>
+        <div class="plan-grid2">
+          <label>Years you have worked in US-covered jobs<input type="number" min="0" max="60" step="1" inputmode="numeric" data-ss="worked" value="${worked}"></label>
+          <label>Years you still expect to work<input type="number" min="0" max="60" step="1" inputmode="numeric" data-ss="left" value="${s.left ?? left}"></label></div>
+        <p class="hint">${cr.eligible ? `Likely eligible: about ${cr.total} of the 40 work credits needed by the time you stop working.` : `Not yet eligible at this pace: about ${cr.total} of 40 credits by the time you stop working, so roughly ${cr.shortfallYears} more year${cr.shortfallYears === 1 ? '' : 's'} of covered work.`} You earn up to 4 credits a year, so 40 credits is 10 years. Work outside the US is not counted, and no totalization agreement is assumed.</p>
+        ${body}
+        <p class="hint">Your estimate comes from the statement in your own account at ssa.gov, which you open yourself: this app makes no requests. Your full retirement age is ${ageLabel(fra)}. The numbers are estimates from your own entry, not advice, and they ignore taxes on benefits, spousal and survivor benefits, work-while-claiming limits, and future law changes. The cut test lowers every amount above by that percentage to see how much your plan relies on it.</p></section>`;
+  }
+
+  function housingCard(p) {
+    const h = p.housing;
+    const d = (k, step = 100) => `<input type="number" min="0" step="${step}" inputmode="decimal" data-pf="housing.${k}" data-dollars="1" value="${h[k] / 100}">`;
+    const n = (k, min, max, step) => `<input type="number" min="${min}" max="${max}" step="${step}" inputmode="decimal" data-pf="housing.${k}" value="${h[k]}">`;
+    const own = h.type === 'mortgage' || h.type === 'owned';
+    const typeSel = `<label>Housing in retirement<select data-pf="housing.type">${[['none', 'Not modeled (included in my spending)'], ['rent', 'Rent'], ['mortgage', 'Own, with a mortgage'], ['owned', 'Own outright']].map(([v, l]) => `<option value="${v}"${h.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+    let fields = '';
+    if (h.type === 'rent') fields = `<div class="plan-grid2"><label>Rent per month, today's $${d('rentMonthly')}</label><label>Yearly rent increase (%)${n('rentGrowthPct', 0, 20, 0.5)}</label></div>`;
+    if (h.type === 'mortgage') fields += `<div class="plan-grid3"><label>Balance left, $${d('balance', 1000)}</label><label>Interest rate (%)${n('ratePct', 0, 25, 0.125)}</label><label>Payment per month, $${d('payment')}</label></div>`;
+    if (own) fields += `<div class="plan-grid3"><label>Property tax per year, today's $${d('propertyTax', 100)}</label><label>Insurance per year, today's $${d('insurance', 100)}</label><label>HOA per month, today's $${d('hoa')}</label></div>
+      <div class="plan-grid3"><label>Upkeep based on<select data-pf="housing.upkeepMode"><option value="pct"${h.upkeepMode === 'pct' ? ' selected' : ''}>A share of home value</option><option value="amount"${h.upkeepMode === 'amount' ? ' selected' : ''}>A yearly amount</option></select></label>
+        ${h.upkeepMode === 'pct' ? `<label>Upkeep (% of value per year)${n('upkeepPct', 0, 10, 0.25)}</label>` : `<label>Upkeep per year, today's $${d('upkeepAmount', 100)}</label>`}
+        <label>Home value, today's $${d('homeValue', 5000)}</label></div>
+      ${h.upkeepMode === 'pct' ? `<div class="plan-grid2"><label>Home value growth per year (%)${n('appreciationPct', -5, 15, 0.5)}</label></div>` : ''}`;
+    const hint = h.type === 'none' ? 'Off: your spending below is one flat number that rises with inflation. Turn this on to model rent or a mortgage separately.'
+      : `Your spending number below now means everything except housing. ${h.type === 'rent' ? 'Rent steps up each year by the increase you type.' : h.type === 'mortgage' ? 'The mortgage payment stays fixed and stops when the loan is paid off. Property tax, insurance, HOA and upkeep keep going and rise with inflation.' : 'Property tax, insurance, HOA and upkeep rise with inflation.'} Home value is only used to size upkeep. It is never counted as money you can spend. Enter your own numbers, nothing is looked up.`;
+    return `<section class="card form"><h2>Housing</h2>${typeSel}${fields}<p class="hint">${hint}</p></section>`;
+  }
+
+  function housingResult(p, age) {
+    const hs = housingSummary(p, age);
+    if (!hs) return '';
+    const pct = hs.share === null ? '' : ` (${Math.round(hs.share * 100)}% of the total)`;
+    let loan = '';
+    if (hs.payoff) {
+      const pf = hs.payoff;
+      loan = pf.never ? `<li>The mortgage payment does not cover the monthly interest, so the loan never pays off as entered. Check the balance, rate and payment.</li>`
+        : pf.months === null ? '<li>The mortgage runs past 100 years as entered. Check the payment.</li>'
+        : pf.months === 0 ? '<li>No mortgage balance entered.</li>'
+        : `<li>Mortgage paid off in about <b>${Math.floor(pf.months / 12)} years ${pf.months % 12} months</b> (age ${Math.round(pf.age * 10) / 10}), ${hs.paidOffBeforeRetire ? 'before you retire' : 'after you retire'}. Interest still to pay: <b>${money(pf.totalInterest)}</b> in the dollars of each payment, not adjusted for inflation.</li>`;
+    }
+    const step = Math.max(1, Math.ceil(hs.rows.length / 12));
+    const rows = hs.rows.filter((r, i) => i % step === 0 || r.age === p.retireAge).map((r) => `<tr><td>${r.age}${r.age === p.retireAge ? ' (retire)' : ''}</td><td class="num">${money(r.total)}</td><td class="num">${money(r.rent + r.mortgage)}</td><td class="num">${money(r.owner)}</td></tr>`).join('');
+    return `<section class="card"><h2>Housing in retirement</h2>
+        <ul class="steps"><li>First year of retirement (age ${p.retireAge}): housing <b>${money(hs.atRetire)}</b>, everything else ${money(hs.everythingElse)}, total ${money(hs.totalSpending)} a year${pct}. Today's dollars.</li>${loan}</ul>
+        <details><summary>Housing cost by age</summary><div class="scroll-x"><table class="t"><thead><tr><th>Age</th><th class="num">Total a year</th><th class="num">${p.housing.type === 'rent' ? 'Rent' : 'Mortgage'}</th><th class="num">Ownership costs</th></tr></thead><tbody>${rows}</tbody></table></div></details>
+        <p class="hint">Today's dollars a year. A fixed mortgage payment is worth less each year in today's dollars. An estimate from the numbers you entered, not advice.</p></section>`;
+  }
+
   function retirementView() {
     const p = plan();
     const now = new Date();
@@ -481,14 +557,16 @@ export function createPlanUi(deps) {
         <p class="hint">A flexible family or emergency fund. The simulation never spends it: any month when spending or an expense would take your investments below the reserve counts as the money running out. It stays invested and is part of your balances on the chart.</p></section>`;
     const setup = `<section class="card form"><h2>Retirement spending</h2>
         <div class="plan-grid3">
-          <label>Spend per year, today's $<input type="number" min="0" step="1000" inputmode="decimal" data-pf="retirement.spending" data-dollars="1" value="${p.retirement.spending / 100}"></label>
+          <label>${p.housing.type === 'none' ? 'Spend per year' : 'Other spending per year (not housing)'}, today's $<input type="number" min="0" step="1000" inputmode="decimal" data-pf="retirement.spending" data-dollars="1" value="${p.retirement.spending / 100}"></label>
           <label>Retire at age<input type="number" min="30" max="90" step="1" inputmode="numeric" data-pf="retireAge" value="${p.retireAge}"></label>
           <label>Plan until age<input type="number" min="60" max="110" step="1" inputmode="numeric" data-pf="retirement.endAge" value="${p.retirement.endAge}"></label></div>
         <p class="hint">Spending rises with inflation (${p.inflationPct}% a year) and is taken from your investments as the amount you withdraw, before any tax. If you think of spending as after-tax, raise it by roughly your tax rate. Planning to a later age is safer: nobody knows how long retirement lasts. ${p.accounts.some((a) => a.type === '529 education' && a.holdings.length) ? '529 accounts are earmarked for education, so they are left out of this retirement projection.' : ''}
           ${p.goal.type === 'income' ? ` Your goal income is ${money(p.goal.income)} a year.` : ''}
           <button class="btn secondary small" data-action="plan-spend-from-goal"${p.goal.type === 'income' ? '' : ' disabled'}>Use my goal income</button></p></section>
+      ${housingCard(p)}
       <section class="card"><div class="row between"><h2>Other income</h2><button class="btn small" data-action="plan-income-add"${p.income.length >= MAX_INCOME ? ' disabled' : ''}>+ Add income</button></div>
         <p class="hint">${p.income.length ? 'Other income lowers what your investments must pay.' : 'Social Security, a pension, or part-time work. Type in the estimate from your own statement, in today\'s dollars. Nothing is looked up for you.'}</p>${incomeRows}</section>
+      ${socialSecurityCard(p, age)}
       ${expenseCards}
       ${healthCard(p)}
       <section class="card form"><h2>Glide path: shift toward bonds over time</h2>
@@ -534,22 +612,24 @@ export function createPlanUi(deps) {
             <button class="btn small${real ? ' secondary' : ''}" data-action="plan-real" data-real="0" aria-pressed="${!real}">Future dollars</button></span></div>
         <div class="legend"><span><i class="l-median"></i>Median</span><span><i class="l-band2"></i>Middle half</span><span><i class="l-band1"></i>80% of outcomes</span></div>
         ${fanChart({ rows, age0: age, retireAt: sim.accYears, W: window.matchMedia('(max-width: 599px)').matches ? 360 : 640 })}
-        <p class="hint">Every simulated future starts with ${money(sim.start)} today, adds your contributions until ${p.retireAge}, then pays for ${money(p.retirement.spending)} a year of spending (today's dollars)${p.income.length ? ' less your other income' : ''}.
+        <p class="hint">Every simulated future starts with ${money(sim.start)} today, adds your contributions until ${p.retireAge}, then pays for ${money(sum.spending)} a year of spending${p.housing.type === 'none' ? '' : ' including housing'} (today's dollars)${p.income.length ? ' less your other income' : ''}.
           The paths that run out of money stay at zero, so the lower bands reach zero before the median does.
           ${chance >= 100 ? 'No simulated future ran out.' : `In ${100 - chance}% of the futures the money ran out before ${p.retirement.endAge}; the unluckiest 10% ${when(sum.ranOutBy.tenth)}.`}</p>
         <details><summary>View as table</summary><div class="scroll-x"><table class="t"><thead><tr><th>Age</th><th class="num">Low (10th)</th><th class="num">25th</th><th class="num">Median</th><th class="num">75th</th><th class="num">High (90th)</th></tr></thead><tbody>
           ${tableYears.map((y) => `<tr><td>${age + y}${y === sim.accYears ? ' (retire)' : ''}</td>${rows[y].map((v) => `<td class="num">${money(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details></section>
       <section class="card"><h2>What covers spending at ${p.retireAge}</h2>
         <ul class="steps"><li>Spending: ${money(sum.spending)} a year (today's dollars)</li>${incomeLines}
+          ${sum.housing > 0 ? `<li>Housing: ${money(sum.housing)} a year, plus everything else ${money(sum.everythingElse)}</li>` : ''}
           ${sum.health ? `<li>Healthcare: ${money(sum.health.atRetire)} a year (separate, added on top)</li>` : ''}
           <li><b>From your investments: ${money(sum.fromPortfolio)} a year</b></li></ul>
         <p class="hint">Rule-of-thumb check: ${sum.withdrawalRate === null ? 'there is no typical balance to compare with.' : `taking ${(sum.withdrawalRate * 100).toFixed(1)}% of the typical balance in year one. Many planners treat about 4% as a starting point for a 30-year retirement, and less for a longer one. This is a rule of thumb, not a guarantee.`}
           Other income that starts after you retire is not counted in this first year, but it is in the simulation.</p></section>
+      ${housingResult(p, age)}
       ${healthResults(p, age, sum, opts)}
       ${expensesCard(p, age, opts, sim.success)}
       <section class="card"><h2>How much could you spend?</h2>
         ${sust ? `<ul class="steps"><li>With a 90% chance the money lasts: about <b>${money(sust.s90)}</b> a year</li><li>With a 75% chance: about <b>${money(sust.s75)}</b> a year</li><li>With a 50% chance: about <b>${money(sust.s50)}</b> a year</li></ul>
-          <p class="hint">Today's dollars, rising with inflation, with the same assumptions and other income as above. Higher spending means a lower chance.</p>` : '<p class="hint">Find the yearly spending that gives a 90%, 75%, or 50% chance of the money lasting to your plan-until age.</p>'}
+          <p class="hint">Today's dollars, rising with inflation, with the same assumptions, housing and other income as above. This is the part of spending that is not housing. Higher spending means a lower chance.</p>` : '<p class="hint">Find the yearly spending that gives a 90%, 75%, or 50% chance of the money lasting to your plan-until age.</p>'}
         <button class="btn secondary" data-action="plan-sustain">${sust ? 'Recalculate' : 'Calculate'}</button></section>
       <div class="banner warn">${DISCLAIMER} Retirement results also depend on how long you live, what you spend, taxes, ${p.health.enabled ? 'how your health costs actually turn out' : 'health costs (not modeled while healthcare is off)'}, and the order of good and bad years, none of which a model can know.</div>`;
   }
@@ -624,6 +704,15 @@ export function createPlanUi(deps) {
       deps.rerender(); return true;
     }
     if (act === 'plan-income-add') { await save({ ...p, income: [...p.income, { ...newIncome(), id: uuid().slice(0, 12), name: p.income.length ? '' : 'Social Security' }] }); deps.rerender(); return true; }
+    if (act === 'plan-ss-apply') {
+      const s = ui.ss;
+      if (!(s.est > 0)) return true;
+      const e = incomeEntry(s.est * 100, p.birthYear, s.claim ?? fullRetirementMonths(p.birthYear), s.cut);
+      const at = p.income.findIndex((x) => x.name === 'Social Security');
+      if (at < 0 && p.income.length >= MAX_INCOME) { deps.toast('Remove an income entry first.'); return true; }
+      const income = at < 0 ? [...p.income, { ...newIncome(), id: uuid().slice(0, 12), ...e }] : p.income.map((x, i) => (i === at ? { ...x, ...e } : x));
+      await save({ ...p, income }); deps.toast('Social Security added to Other income'); deps.rerender(); return true;
+    }
     if (act === 'plan-income-del') { await save({ ...p, income: p.income.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
     if (act === 'plan-expense-add') { await save({ ...p, expenses: [...p.expenses, { ...newExpense(), id: uuid().slice(0, 12) }] }); deps.rerender(); return true; }
     if (act === 'plan-expense-del') { await save({ ...p, expenses: p.expenses.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
@@ -634,7 +723,7 @@ export function createPlanUi(deps) {
     }
     if (act === 'plan-spend-from-goal') { await save({ ...p, retirement: { ...p.retirement, spending: p.goal.income } }); deps.rerender(); return true; }
     if (act === 'plan-reset-retirement') {
-      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [], expenses: [], reserve: { amount: 0, topUp: 0 }, health: newHealth() });
+      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [], expenses: [], reserve: { amount: 0, topUp: 0 }, housing: { ...DEFAULT_HOUSING }, health: newHealth() });
       deps.toast('Retirement settings reset'); deps.rerender(); return true;
     }
     const redrawResults = () => { document.querySelector('#proj-out').innerHTML = resultsView(); return true; };
@@ -756,6 +845,15 @@ export function createPlanUi(deps) {
         return true;
       }
       return false;
+    }
+    if (t.dataset.ss) {
+      const k = t.dataset.ss;
+      if (k === 'est') ui.ss.est = t.value === '' ? null : Math.max(0, readNum());
+      else if (k === 'claim') ui.ss.claim = Math.round(readNum());
+      else if (k === 'cut') ui.ss.cut = Math.min(100, Math.max(0, readNum()));
+      else ui.ss[k] = Math.max(0, Math.floor(readNum()));
+      deps.rerender();
+      return true;
     }
     if (t.dataset.cmp) {
       const f = t.dataset.cmp;
