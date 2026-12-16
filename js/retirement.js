@@ -17,10 +17,39 @@
 //    in dollars at the age it starts. The portfolio pays spending minus other income, if positive, taken
 //    from every holding in proportion to its balance. Taxes are not taken out: enter spending as the amount
 //    you need to withdraw, before tax.
+//  - Planned expenses (plan.expenses) are paid in the first month of the year they fall in, in today's dollars
+//    inflated to that year. An expense paid from an account takes from that account first and from the rest of
+//    the portfolio for any shortfall. One marked as paid by outside savings never touches the portfolio. The reserve
+//    (plan.reserve) is a floor: a month's spending or expense that would take the portfolio below it counts as
+//    running out of money, so the reserve is never spent.
 //  - Money runs out the first month the portfolio cannot cover that month's need. Later months stay at zero.
 
 import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
 import { stockShare, TAX_BUCKET } from './plan.js';
+
+/**
+ * Years from today (0 = this year) in which an expense is paid, each in the first month of that year.
+ * A payment series starts at startAge and runs `years` years; with repeatEvery it starts again every that many
+ * years, up to untilAge (default: the year before your plan-until age). Years before today are skipped.
+ */
+export function expenseYears(item, plan, age, horizon) {
+  const last = item.untilAge ?? plan.retirement.endAge - 1;
+  const out = [];
+  for (let s = item.startAge; s <= last; s += item.repeatEvery || Infinity) {
+    for (let j = 0; j < item.years; j++) {
+      const y = s + j - age;
+      if (y >= 0 && y < horizon) out.push(y);
+    }
+    if (!item.repeatEvery) break;
+  }
+  return out;
+}
+
+/** The reserve to keep untouched, in nominal dollars, at the start of year y. */
+export function reserveFloor(plan, y) {
+  const r = plan.reserve ?? { amount: 0, topUp: 0 };
+  return (r.amount + r.topUp * y) * (1 + plan.inflationPct / 100) ** y;
+}
 
 const monthlyRate = (annual) => (1 + annual) ** (1 / 12);
 export const MAX_PLAN_YEARS = 80;
@@ -108,6 +137,25 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
     need[k] = Math.max(0, n);
   }
 
+  // Planned expenses by year: nominal dollars taken from the whole portfolio, and per account (account first).
+  const expAt = Array.from({ length: years }, () => []);
+  // 529 accounts are left out of the run, so an expense paid from one uses that account's balance as it is today
+  // (no growth or contributions assumed) and only the part beyond it falls on the rest of the portfolio.
+  const eduPool = new Map(plan.accounts.filter((a) => TAX_BUCKET[a.type] === 'edu').map((a) => [a.id, a.holdings.reduce((t, h) => t + h.balance, 0)]));
+  const due = [];
+  for (const it of plan.expenses ?? []) {
+    if (it.source === 'outside' || !(it.amount > 0)) continue;
+    for (const y of expenseYears(it, plan, age, years)) due.push({ y, it });
+  }
+  due.sort((a, b) => a.y - b.y);
+  for (const { y, it } of due) {
+    let amt = it.amount * infl ** y;
+    if (eduPool.has(it.source)) { const use = Math.min(amt, eduPool.get(it.source)); eduPool.set(it.source, eduPool.get(it.source) - use); amt -= use; }
+    if (amt <= 0) continue;
+    const idx = it.source === 'portfolio' ? [] : hs.map((h, i) => (h.acct === it.source ? i : -1)).filter((i) => i >= 0);
+    expAt[y].push({ amt, idx });
+  }
+
   // Groups for the yearly glide-path rebalance.
   const startShare = (() => { const s = stockShare(plan); return s == null ? null : s / 100; })();
   const groups = [...new Set(hs.map((h) => h.acct))].map((id) => {
@@ -147,9 +195,28 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
           bal[i] = bal[i] * f + (accumulating ? h.contrib[(startMonth + m) % 12] * growthPow[i][y] : 0);
           total += bal[i];
         }
+        const floor = reserveFloor(plan, y);
+        if (m === 0) {
+          for (const e of expAt[y]) {
+            if (total - floor < e.amt - 1e-6) { dead = true; break; }
+            let rest = e.amt;
+            if (e.idx.length) {
+              const have = e.idx.reduce((s, i) => s + bal[i], 0);
+              const own = Math.min(rest, have);
+              if (have > 0) for (const i of e.idx) bal[i] *= 1 - own / have;
+              rest -= own;
+            }
+            if (rest > 0) {
+              const t = bal.reduce((s, v) => s + v, 0);
+              for (let i = 0; i < nh; i++) bal[i] *= 1 - rest / t;
+            }
+            total -= e.amt;
+          }
+          if (dead) { depletedAge[p] = age + (y * 12 + m + 1) / 12; bal.fill(0); continue; }
+        }
         if (!accumulating) {
           const n = need[(y - accYears) * 12 + m];
-          if (total < n - 1e-6) {
+          if (total - floor < n - 1e-6) {
             dead = true;
             depletedAge[p] = age + (y * 12 + m + 1) / 12;
             bal.fill(0);
@@ -210,6 +277,26 @@ export function retirementSummary(plan, sim, age) {
     ranOutBy: { tenth: share(0.1), half: share(0.5) },
     firstFailure: failed.length ? failed[0] : null,
   };
+}
+
+/**
+ * What the planned expenses add up to and what they do to the chance the money lasts.
+ * Amounts are today's dollars. `outside` expenses are paid from savings the plan does not track.
+ */
+export function expensesSummary(plan, age, opts, chance) {
+  const horizon = Math.min(MAX_PLAN_YEARS, plan.retirement.endAge - age);
+  const items = (plan.expenses ?? []).map((it) => {
+    const n = expenseYears(it, plan, age, horizon).length;
+    return { id: it.id, name: it.name, payments: n, total: n * it.amount, outside: it.source === 'outside' };
+  });
+  const total = items.reduce((s, x) => s + x.total, 0);
+  const outside = items.filter((x) => x.outside).reduce((s, x) => s + x.total, 0);
+  let without = null;
+  if (chance != null && (items.length || plan.reserve?.amount || plan.reserve?.topUp)) {
+    const r = lifecycle({ ...plan, expenses: [], reserve: { amount: 0, topUp: 0 } }, opts);
+    if (r.ok) without = r.success;
+  }
+  return { items, total, outside, fromPortfolio: total - outside, chanceWith: chance ?? null, chanceWithout: without };
 }
 
 /**
