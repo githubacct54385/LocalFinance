@@ -99,6 +99,27 @@ npm test                             # unit tests and privacy guards (Node 22+, 
 node scripts/make-samples.mjs        # regenerate the fake sample CSVs
 ```
 
+### Several issues at once (git worktrees)
+
+Each issue gets its own folder and branch, so you can switch between them without stashing:
+
+```bash
+scripts/worktree.sh new 7 export-csv   # ../localfinance-worktrees/issue-7 on branch issue-7-export-csv, from origin/main
+scripts/worktree.sh new 8              # a second one, in parallel
+scripts/worktree.sh serve 7            # dev server for issue 7 at http://localhost:8007
+scripts/worktree.sh list
+scripts/worktree.sh remove 7           # after the PR merges (keeps the branch if it is unmerged)
+```
+
+Things to know when running several at once:
+
+- **Ports**: each worktree needs its own server port. `serve <n>` uses `8000 + n`.
+- **Shared origin**: all local servers are `localhost`, but each port is a separate origin, so each has its own
+  IndexedDB. Import sample data again in each one (or use Backup and restore).
+- **`sw.js` conflicts**: the `SHELL` list in `sw.js` (new files) is the one spot parallel branches often both edit.
+  Resolve by keeping both additions. `VERSION` does not need bumping per change.
+- Run `npm test` inside the worktree you changed. Rebase on `main` before opening the PR if another issue merged first.
+
 ## Deploy
 
 Push to GitHub, then Settings > Pages > Deploy from branch `main`, folder `/ (root)`. All paths are
