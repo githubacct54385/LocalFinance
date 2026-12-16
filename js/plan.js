@@ -55,6 +55,37 @@ export function newIncome() {
  */
 export const MAX_EXPENSES = 30;
 export const DEFAULT_RESERVE = { amount: 0, topUp: 0 };
+/**
+ * Phase 5: healthcare costs. All money is cents in today's dollars; the simulation grows it at its own
+ * healthcare inflation rate (health.inflationPct), which defaults higher than general inflation.
+ * health: { enabled (off = healthcare is not modeled, as before; turn it on and leave healthcare out of
+ *   retirement spending), workingCost (what you pay a year for employer coverage while working, informational only),
+ *   gap: { premium, oop } (a year, from retirement until Medicare at 65), medicare: { supplement (Medigap or
+ *   Advantage premium, a year), oop (a year), premiumOverride (a year, replaces Part B + D from the table, e.g. for an
+ *   income-based surcharge; null = use the table) }, inflationPct,
+ *   ltc: { enabled, startAge, years, cost (a year), premium (a year of insurance, paid from retirement until care starts) },
+ *   premiums: dated table of the standard Medicare premiums, monthly cents }
+ */
+export const MEDICARE_AGE = 65;
+/**
+ * Standard Medicare premiums, monthly, in cents. Editable on the Retirement tab, so a new year is one more row.
+ * Source: CMS 2026 announcements (Part B standard premium $202.90; Part D national base beneficiary premium $38.99).
+ * Verify on medicare.gov. Your own Part D plan and any income-based surcharge will differ.
+ */
+export const DEFAULT_MEDICARE_PREMIUMS = [{ year: 2026, partB: 20290, partD: 3899 }];
+export const DEFAULT_HEALTH = {
+  enabled: false,
+  workingCost: 0,
+  gap: { premium: 1000000, oop: 300000 }, // $10,000 premiums + $3,000 out of pocket, a year
+  medicare: { supplement: 250000, oop: 250000, premiumOverride: null },
+  inflationPct: 5,
+  ltc: { enabled: false, startAge: 82, years: 3, cost: 10000000, premium: 0 },
+};
+export const MAX_PREMIUM_ROWS = 30;
+export function newHealth() {
+  return { ...JSON.parse(JSON.stringify(DEFAULT_HEALTH)), premiums: DEFAULT_MEDICARE_PREMIUMS.map((r) => ({ ...r })) };
+}
+
 export function newExpense() {
   return { id: '', name: '', amount: 0, startAge: 40, years: 1, repeatEvery: 0, untilAge: null, source: 'portfolio' };
 }
@@ -100,7 +131,7 @@ export function newAccount(type = 'Taxable brokerage') {
 
 export function defaultPlan(now = new Date()) {
   return {
-    v: 5,
+    v: 6,
     birthYear: now.getFullYear() - 35,
     retireAge: 65,
     inflationPct: 2.5,
@@ -117,6 +148,7 @@ export function defaultPlan(now = new Date()) {
     housing: { ...DEFAULT_HOUSING }, // rent or mortgage and ownership costs, see DEFAULT_HOUSING
     reserve: { ...DEFAULT_RESERVE }, // money to keep untouched
     glide: { ...DEFAULT_GLIDE }, // stock share of stocks+bonds shifts from startStockPct (null = what you hold now) to endStockPct
+    health: newHealth(), // healthcare costs, see newHealth()
     baseline: null, // { date, age, start, rows: [[10th, 25th, median, 75th, 90th] nominal cents, per year] }
   };
 }
@@ -137,6 +169,47 @@ function normalizeLimits(raw) {
     out.push(row);
   }
   return out.sort((a, b) => a.year - b.year);
+}
+
+function normalizePremiums(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_MEDICARE_PREMIUMS.map((r) => ({ ...r }));
+  const seen = new Set();
+  const out = [];
+  for (const r of raw.slice(0, MAX_PREMIUM_ROWS)) {
+    const year = Math.round(clamp(r?.year, 2000, 2100, NaN));
+    if (!Number.isFinite(year) || seen.has(year)) continue;
+    seen.add(year);
+    out.push({ year, partB: Math.round(clamp(r?.partB, 0, 10000000, 0)), partD: Math.round(clamp(r?.partD, 0, 10000000, 0)) });
+  }
+  return out.sort((a, b) => a.year - b.year);
+}
+
+function normalizeHealth(h) {
+  const d = DEFAULT_HEALTH;
+  h = h && typeof h === 'object' ? h : {};
+  const gap = h.gap ?? {};
+  const mc = h.medicare ?? {};
+  const l = h.ltc ?? {};
+  const money = (v, dflt) => cents(v ?? dflt);
+  return {
+    enabled: h.enabled === true,
+    workingCost: money(h.workingCost, d.workingCost),
+    gap: { premium: money(gap.premium, d.gap.premium), oop: money(gap.oop, d.gap.oop) },
+    medicare: {
+      supplement: money(mc.supplement, d.medicare.supplement),
+      oop: money(mc.oop, d.medicare.oop),
+      premiumOverride: mc.premiumOverride == null || mc.premiumOverride === '' ? null : cents(mc.premiumOverride),
+    },
+    inflationPct: clamp(h.inflationPct, 0, 15, d.inflationPct),
+    ltc: {
+      enabled: l.enabled === true,
+      startAge: Math.round(clamp(l.startAge, 40, 110, d.ltc.startAge)),
+      years: Math.round(clamp(l.years, 1, 20, d.ltc.years)),
+      cost: money(l.cost, d.ltc.cost),
+      premium: money(l.premium, d.ltc.premium),
+    },
+    premiums: normalizePremiums(h.premiums),
+  };
 }
 
 function normalizeBaseline(b) {
@@ -196,7 +269,7 @@ export function normalizePlan(raw, now = new Date()) {
   const retireAge = Math.round(clamp(raw.retireAge, 30, 90, base.retireAge));
   const fromAge = Math.round(clamp(gl.fromAge, 18, 110, DEFAULT_GLIDE.fromAge));
   return {
-    v: 5,
+    v: 6,
     birthYear: Math.round(clamp(raw.birthYear, 1900, now.getFullYear(), base.birthYear)),
     retireAge,
     inflationPct: clamp(raw.inflationPct, 0, 15, base.inflationPct),
@@ -265,6 +338,7 @@ export function normalizePlan(raw, now = new Date()) {
       startStockPct: gl.startStockPct == null || gl.startStockPct === '' ? null : Math.round(clamp(gl.startStockPct, 0, 100, 0)),
       endStockPct: Math.round(clamp(gl.endStockPct, 0, 100, DEFAULT_GLIDE.endStockPct)),
     },
+    health: normalizeHealth(raw.health),
     baseline: normalizeBaseline(raw.baseline),
   };
 }

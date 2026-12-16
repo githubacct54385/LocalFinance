@@ -18,7 +18,7 @@ const planWith = (holdings, over = {}) => {
 test('old v2 plans load with Phase 3 defaults, and bad Phase 3 values are cleaned', () => {
   const v2 = { v: 2, birthYear: 1990, retireAge: 62, accounts: [] };
   const n = normalizePlan(v2, NOW);
-  assert.equal(n.v, 5);
+  assert.equal(n.v, 6);
   assert.equal(n.retireAge, 62);
   assert.equal(n.retirement.endAge, 95);
   assert.deepEqual(n.income, []);

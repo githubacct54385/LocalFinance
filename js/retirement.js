@@ -17,6 +17,9 @@
 //    in dollars at the age it starts. The portfolio pays spending minus other income, if positive, taken
 //    from every holding in proportion to its balance. Taxes are not taken out: enter spending as the amount
 //    you need to withdraw, before tax.
+//  - Healthcare (plan.health, when enabled) is added to the monthly need: the pre-65 gap, Medicare costs from 65, and
+//    the optional long-term care scenario, each in today's dollars grown at the healthcare inflation rate. It is
+//    paid on top of retirement spending, so leave healthcare out of the spending you enter. See health.js.
 //  - Housing (plan.housing, see housing.js): when set, spending above means everything except housing, and the month's
 //    rent or mortgage payment plus ownership costs are added to the need. A mortgage stops paying at its payoff month.
 //  - Planned expenses (plan.expenses) are paid in the first month of the year they fall in, in today's dollars
@@ -28,6 +31,7 @@
 
 import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
 import { stockShare, TAX_BUCKET } from './plan.js';
+import { healthNominal, healthSummary } from './health.js';
 import { housingMonthly, housingSummary } from './housing.js';
 
 /**
@@ -107,7 +111,7 @@ function lifeHoldings(plan) {
  *   success: share of paths that paid every month through the planning age.
  *   depletedAge[p]: the age at which path p ran out, or null.
  */
-export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, spending = plan.retirement.spending } = {}) {
+export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, spending = plan.retirement.spending, year = new Date().getFullYear() } = {}) {
   const endAge = plan.retirement.endAge;
   if (!plan.accounts.some((a) => a.holdings.length && TAX_BUCKET[a.type] !== 'edu')) return { ok: false, reason: 'no-accounts' };
   if (!(endAge > plan.retireAge)) return { ok: false, reason: 'end-before-retire' };
@@ -136,7 +140,7 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
   const housing = housingMonthly(plan, years * 12); // nominal cents per month from today, zero unless housing is set
   for (let k = 0; k < need.length; k++) {
     const t = (accYears * 12 + k) / 12; // years from now at the start of this month
-    let n = (spending * infl ** t) / 12 + housing[accYears * 12 + k];
+    let n = (spending * infl ** t) / 12 + housing[accYears * 12 + k] + healthNominal(plan, age, Math.floor(age + t + 1e-9), year) / 12;
     for (const it of plan.income) n -= incomeNominal(it, plan, age, age + t + 1e-9) / 12;
     need[k] = Math.max(0, n);
   }
@@ -259,7 +263,7 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
  * Plain-number summary for the screen: what retirement costs in the first year and what covers it,
  * all in today's dollars, plus the age by which the unluckiest 10% and the median failed path run out.
  */
-export function retirementSummary(plan, sim, age) {
+export function retirementSummary(plan, sim, age, year = new Date().getFullYear()) {
   const infl = 1 + plan.inflationPct / 100;
   const retire = plan.retireAge;
   const yrsTo = Math.max(0, retire - age);
@@ -270,7 +274,8 @@ export function retirementSummary(plan, sim, age) {
   const housing = hs ? hs.atRetire : 0;
   const spending = everythingElse + housing; // total spending, housing included
   const otherIncome = income.reduce((s, x) => s + x.today, 0);
-  const fromPortfolio = Math.max(0, spending - otherIncome);
+  const health = healthSummary(plan, age, year);
+  const fromPortfolio = Math.max(0, spending + (health ? health.atRetire : 0) - otherIncome);
   const medianAtRetire = sim.percentiles[sim.accYears][2];
   const medianToday = real(medianAtRetire);
   const failed = sim.depletedAge.filter((a) => a !== null).sort((a, b) => a - b);
@@ -280,6 +285,7 @@ export function retirementSummary(plan, sim, age) {
   };
   return {
     spending, everythingElse, housing, income, otherIncome, fromPortfolio, medianToday,
+    health,
     withdrawalRate: medianToday > 0 ? fromPortfolio / medianToday : null,
     ranOutBy: { tenth: share(0.1), half: share(0.5) },
     firstFailure: failed.length ? failed[0] : null,

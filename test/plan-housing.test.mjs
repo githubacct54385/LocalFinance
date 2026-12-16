@@ -17,7 +17,7 @@ const sum = (a) => a.reduce((s, v) => s + v, 0);
 
 test('old plans and backups load with housing off; spending math unchanged', () => {
   const n = normalizePlan({ v: 4, accounts: [] }, NOW);
-  assert.equal(n.v, 5);
+  assert.equal(n.v, 6);
   assert.deepEqual(n.housing, DEFAULT_HOUSING);
   const p = planWith({ type: 'none' }, { retirement: { spending: 4000000, endAge: 70 } });
   assert.equal(sum(housingMonthly(p, 120)), 0);
