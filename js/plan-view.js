@@ -12,6 +12,7 @@ import {
   applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
+import { parseHoldingsText, combineRows, matchHoldings, applyImport, feeSummary, MAX_IMPORT_CHARS } from './holdings-import.js';
 import { lifecycle, retirementSummary, sustainableSpending } from './retirement.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -29,7 +30,7 @@ export const DISCLAIMER = '<b>Estimates, not financial advice.</b> These are sim
  *   getInvesting(): active recurring investing rows from the bank data   rerender(), toast(msg), askConfirm(msg, label)
  */
 export function createPlanUi(deps) {
-  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null };
+  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null, imp: null };
   const plan = () => deps.getPlan();
   const save = (p) => deps.savePlan(p);
 
@@ -57,6 +58,15 @@ export function createPlanUi(deps) {
       <span class="hint">Based on your monthly contributions and the limits table on the Assumptions tab. Employer contributions, income limits, and Roth eligibility are not checked.</span></div>`;
   }
 
+  function feeCard(p, sim) {
+    const f = feeSummary(p);
+    if (!f.balance) return '';
+    const life = sim?.ok ? ` On the steady path, fees add up to about <b>${compact(sim.steady.fees)}</b> by age ${p.retireAge} (future dollars).` : '';
+    return `<section class="card"><h2>Fund fees</h2>
+      <p>Your stock and bond funds cost about <b>${f.avgPct.toFixed(2)}%</b> a year on average, weighted by balance. That is roughly <b>${money(f.yearly * 100)}</b> a year on today's balances.${life}</p>
+      <p class="hint">An estimate from the expense ratios you entered. Money market and cash holdings are treated as already after fees. Estimates, not financial advice.</p></section>`;
+  }
+
   function accountsView() {
     const p = plan();
     const sim = hasAccounts(p) ? project(p, { ...inputs(), afterTax: false }) : null;
@@ -74,6 +84,7 @@ export function createPlanUi(deps) {
         ${rows || '<p class="hint">No accounts yet. Add one, such as a Roth IRA or a brokerage account, and type in what you have. Nothing connects to your brokerage.</p>'}
         ${rows ? `<div class="legend"><span><i class="l-stock"></i>Stocks</span><span><i class="l-bond"></i>Bonds</span><span><i class="l-cash"></i>Cash and money market</span></div>` : ''}
         <p class="hint">You type in balances yourself, and they stay on this device. Update a balance whenever you like and the projection follows.</p></section>
+      ${feeCard(p, sim)}
       ${limitsBanner(p)}
       ${rows ? '<p><button class="btn" data-action="plan-sub" data-sub="projection">See the projection</button></p>' : ''}
       <div class="banner warn">${DISCLAIMER}</div>`;
@@ -103,12 +114,56 @@ export function createPlanUi(deps) {
         ${d.type === 'Taxable brokerage' ? `<label>Cost basis, what you paid in total ($, optional)<input type="number" min="0" step="1" inputmode="decimal" data-d="costBasis" data-dollars="1" value="${d.costBasis == null ? '' : d.costBasis / 100}" placeholder="Leave blank if unsure"></label>
         <p class="hint">Used only for the after-tax view: gains above your cost basis are taxed at the capital gains rate. Blank means no gains yet.</p>` : ''}
         <p class="hint">Contributions continue until your retirement age (${plan().retireAge}). Change it on the Assumptions tab.</p></section>
+      ${importCard(d)}
       ${d.holdings.map((h, i) => holdingCard(h, i, d.holdings.length)).join('')}
       <div class="row"><button class="btn secondary" data-action="plan-add-holding"${d.holdings.length >= MAX_HOLDINGS ? ' disabled' : ''}>+ Add a holding</button></div>
       <p class="hint">${hint}</p>
       <div class="row"><button class="btn" data-action="plan-save">Save account</button>
         <button class="btn secondary" data-action="plan-cancel">Cancel</button>
         ${ui.editing.isNew ? '' : '<button class="btn danger" data-action="plan-delete">Delete account</button>'}</div>`;
+  }
+
+  /* ---------- import balances and expense ratios ---------- */
+
+  const erText = (c) => (c ? `${c.from}% to <b>${c.to}%</b>` : '<span class="hint">no change</span>');
+  const balText = (c) => (c ? `${money(c.from)} to <b>${money(c.to)}</b>` : '<span class="hint">no change</span>');
+
+  function showImportPreview() {
+    ui.imp = { ...(ui.imp ?? { text: '', ratios: '' }), open: true, shown: true, pick: new Set() };
+    const m = matchHoldings(ui.editing.draft.holdings, combineRows(parseHoldingsText(ui.imp.text).rows, parseHoldingsText(ui.imp.ratios).rows));
+    m.changes.forEach((_, k) => ui.imp.pick.add(`c${k}`)); // changes to holdings you already have start ticked
+  }
+
+  function importPreview(d) {
+    const im = ui.imp;
+    const a = parseHoldingsText(im.text);
+    const b = im.ratios.trim() ? parseHoldingsText(im.ratios) : { rows: [], skipped: 0, error: '' };
+    if (a.error && !b.rows.length) return `<p class="banner warn">${esc(a.error)}</p>`;
+    if (b.error && im.ratios.trim() && !a.rows.length) return `<p class="banner warn">${esc(b.error)}</p>`;
+    const rows = combineRows(a.rows, b.rows);
+    const m = matchHoldings(d.holdings, rows);
+    const changeRows = m.changes.map((c, k) => `<tr><td><label class="check"><input type="checkbox" data-imp-pick="c${k}"${im.pick.has(`c${k}`) ? ' checked' : ''}> ${esc(d.holdings[c.holding].name)}</label>
+        <div class="hint">matched ${esc(c.row.ticker || c.row.name)}</div></td><td>${balText(c.balance)}</td><td>${erText(c.expenseRatio)}</td></tr>`).join('');
+    const newRows = m.unmatched.map((r, k) => `<tr><td><label class="check"><input type="checkbox" data-imp-pick="n${k}"${im.pick.has(`n${k}`) ? ' checked' : ''}> Add ${esc(r.ticker || r.name)} as a new holding</label>
+        ${r.name && r.ticker ? `<div class="hint">${esc(r.name)}</div>` : ''}</td><td>${r.value === null ? '<span class="hint">no balance</span>' : money(r.value)}</td><td>${r.expenseRatio === null ? '<span class="hint">no ratio</span>' : `${r.expenseRatio}%`}</td></tr>`).join('');
+    const table = changeRows || newRows
+      ? `<table class="t"><thead><tr><th>Holding</th><th>Balance</th><th>Expense ratio</th></tr></thead><tbody>${changeRows}${newRows}</tbody></table>
+        <div class="row"><button class="btn" data-action="plan-imp-apply">Apply ticked changes</button><button class="btn secondary" data-action="plan-imp-clear">Clear</button></div>
+        <p class="hint">Applying updates the holdings below. Nothing is kept until you save the account.</p>`
+      : `<p class="hint">Nothing to change: ${m.unchanged ? `${m.unchanged} matched holding${m.unchanged === 1 ? ' already has' : 's already have'} these numbers.` : 'no rows matched your holdings.'}</p>`;
+    const skipped = a.skipped + b.skipped;
+    return `<h3>Preview</h3>${table}${skipped ? `<p class="hint">${skipped} line${skipped === 1 ? ' was' : 's were'} skipped (totals, blanks, or rows with nothing to import).</p>` : ''}`;
+  }
+
+  function importCard(d) {
+    const im = ui.imp ?? { text: '', ratios: '', open: false, shown: false, pick: new Set() };
+    return `<section class="card form"><details class="advanced"${im.open ? ' open' : ''} data-imp-details><summary>Import balances and expense ratios (optional)</summary>
+      <p class="hint">Paste the positions table from your brokerage, or choose its CSV file. It is read on this device only, and the text is thrown away as soon as you leave this screen. Only the balance and expense ratio of holdings you tick are used. Nothing is looked up online, so expense ratios must come from your own file or list.</p>
+      <label>Positions CSV or pasted table<textarea rows="5" maxlength="${MAX_IMPORT_CHARS}" data-imp="text" autocomplete="off" spellcheck="false" placeholder="Symbol,Description,Current Value,Expense Ratio">${esc(im.text)}</textarea></label>
+      <label>Or choose a file<input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" data-imp-file="1"></label>
+      <label>Expense ratios, if your file has none (one "ticker, ratio" per line)<textarea rows="3" data-imp="ratios" autocomplete="off" spellcheck="false" placeholder="VTI, 0.03">${esc(im.ratios)}</textarea></label>
+      <div class="row"><button class="btn secondary" data-action="plan-imp-preview">Preview changes</button></div>
+      ${im.shown ? importPreview(d) : ''}</details></section>`;
   }
 
   function holdingCard(h, i, count) {
@@ -502,7 +557,19 @@ export function createPlanUi(deps) {
       const acct = p.accounts.find((x) => x.id === a.dataset.id);
       if (!acct) return true;
       ui.editing = { isNew: false, draft: JSON.parse(JSON.stringify(acct)) };
-    } else if (act === 'plan-cancel') ui.editing = null;
+    } else if (act === 'plan-imp-preview') {
+      showImportPreview();
+    } else if (act === 'plan-imp-clear') ui.imp = null;
+    else if (act === 'plan-imp-apply') {
+      const im = ui.imp;
+      const m = matchHoldings(ui.editing.draft.holdings, combineRows(parseHoldingsText(im.text).rows, parseHoldingsText(im.ratios).rows));
+      const changes = m.changes.filter((_, k) => im.pick.has(`c${k}`));
+      const added = m.unmatched.filter((_, k) => im.pick.has(`n${k}`));
+      if (!changes.length && !added.length) { deps.toast('Tick at least one change first.'); return true; }
+      ui.editing.draft.holdings = applyImport(ui.editing.draft.holdings, changes, added, () => uuid().slice(0, 12));
+      ui.imp = null;
+      deps.toast(`Applied ${changes.length + added.length} change${changes.length + added.length === 1 ? '' : 's'}. Save the account to keep them.`);
+    } else if (act === 'plan-cancel') { ui.editing = null; ui.imp = null; }
     else if (act === 'plan-add-holding') ui.editing.draft.holdings.push({ ...newHolding(), id: uuid().slice(0, 12) });
     else if (act === 'plan-del-holding') ui.editing.draft.holdings.splice(+a.dataset.i, 1);
     else if (act === 'plan-fill') {
@@ -524,13 +591,13 @@ export function createPlanUi(deps) {
       }
       if (!next.baseline) next.baseline = makeBaseline(next);
       await save(next);
-      ui.editing = null; ui.sub = 'accounts';
+      ui.editing = null; ui.imp = null; ui.sub = 'accounts';
       deps.toast('Account saved');
     } else if (act === 'plan-delete') {
       const d = ui.editing.draft;
       if (!(await deps.askConfirm(`Remove "${d.name || 'this account'}" from your plan? Your bank data is not affected.`, 'Remove'))) return true;
       await save({ ...p, accounts: p.accounts.filter((x) => x.id !== d.id), history: p.history.filter((e) => e.acct !== d.id) });
-      ui.editing = null;
+      ui.editing = null; ui.imp = null;
     } else if (act === 'plan-reset') {
       await save({ ...p, assumptions: { ...DEFAULT_ASSUMPTIONS } });
       deps.toast('Market assumptions reset to the defaults');
@@ -545,6 +612,21 @@ export function createPlanUi(deps) {
     const readNum = (fallback = 0) => { const n = parseFloat(t.value); return Number.isFinite(n) ? n : fallback; };
     if (ui.editing) {
       const d = ui.editing.draft;
+      if (t.dataset.imp || t.dataset.impFile || t.dataset.impPick) {
+        ui.imp ??= { text: '', ratios: '', open: true, shown: false, pick: new Set() };
+        if (t.dataset.imp) ui.imp[t.dataset.imp] = t.value.slice(0, MAX_IMPORT_CHARS);
+        else if (t.dataset.impPick) { if (t.checked) ui.imp.pick.add(t.dataset.impPick); else ui.imp.pick.delete(t.dataset.impPick); }
+        else {
+          const f = t.files[0];
+          t.value = '';
+          if (!f) return true;
+          if (f.size > MAX_IMPORT_CHARS) { deps.toast('That file is too large. Paste only the holdings table.'); return true; }
+          ui.imp.text = (await f.text()).slice(0, MAX_IMPORT_CHARS);
+          showImportPreview();
+          deps.rerender();
+        }
+        return true;
+      }
       if (t.dataset.d) {
         if (t.dataset.dollars) d[t.dataset.d] = t.value === '' ? null : Math.max(0, Math.round(readNum() * 100));
         else d[t.dataset.d] = t.type === 'number' ? readNum() : t.value;

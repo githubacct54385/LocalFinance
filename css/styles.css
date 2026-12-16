@@ -259,3 +259,5 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 
 .advanced { margin-top: 8px; }
 .advanced label { margin-top: 8px; max-width: 200px; }
+
+.form textarea { width: 100%; font: inherit; font-size: 13px; padding: 8px; border: 1px solid var(--grid); border-radius: 8px; background: var(--card, transparent); color: inherit; resize: vertical; }
