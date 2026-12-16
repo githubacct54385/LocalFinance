@@ -111,6 +111,7 @@ reload picks up each deploy (no hard refresh). Add new files to `SHELL` in `sw.j
 - Restore replaces rather than merges. A merge-by-key restore would make two-way use safer.
 - No sync between devices, by design: it would need a server or cloud account.
 - Plan tab, Retirement sub-tab (phase 3): retirement spending, other income (Social Security, pension), a glide path from stocks to bonds, and the estimated chance the money lasts. Estimates, not financial advice.
+- Housing (plan data v5): rent, or a mortgage with property tax, insurance, HOA and upkeep, added to retirement spending year by year (the mortgage stops at its payoff date). Estimates, not financial advice.
 - Ideas: optional passcode lock with on-device encryption, split transactions, budgets and goals.
 
 ## License

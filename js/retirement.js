@@ -17,6 +17,8 @@
 //    in dollars at the age it starts. The portfolio pays spending minus other income, if positive, taken
 //    from every holding in proportion to its balance. Taxes are not taken out: enter spending as the amount
 //    you need to withdraw, before tax.
+//  - Housing (plan.housing, see housing.js): when set, spending above means everything except housing, and the month's
+//    rent or mortgage payment plus ownership costs are added to the need. A mortgage stops paying at its payoff month.
 //  - Planned expenses (plan.expenses) are paid in the first month of the year they fall in, in today's dollars
 //    inflated to that year. An expense paid from an account takes from that account first and from the rest of
 //    the portfolio for any shortfall. One marked as paid by outside savings never touches the portfolio. The reserve
@@ -26,6 +28,7 @@
 
 import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
 import { stockShare, TAX_BUCKET } from './plan.js';
+import { housingMonthly, housingSummary } from './housing.js';
 
 /**
  * Years from today (0 = this year) in which an expense is paid, each in the first month of that year.
@@ -130,9 +133,10 @@ export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, se
 
   // Monthly need from the portfolio, in nominal dollars, for every retirement month. The same on every path.
   const need = new Float64Array(drawYears * 12);
+  const housing = housingMonthly(plan, years * 12); // nominal cents per month from today, zero unless housing is set
   for (let k = 0; k < need.length; k++) {
     const t = (accYears * 12 + k) / 12; // years from now at the start of this month
-    let n = (spending * infl ** t) / 12;
+    let n = (spending * infl ** t) / 12 + housing[accYears * 12 + k];
     for (const it of plan.income) n -= incomeNominal(it, plan, age, age + t + 1e-9) / 12;
     need[k] = Math.max(0, n);
   }
@@ -261,7 +265,10 @@ export function retirementSummary(plan, sim, age) {
   const yrsTo = Math.max(0, retire - age);
   const real = (nominal) => nominal / infl ** yrsTo;
   const income = plan.income.map((it) => ({ id: it.id, name: it.name, startAge: it.startAge, today: real(incomeNominal(it, plan, age, retire)) }));
-  const spending = plan.retirement.spending;
+  const everythingElse = plan.retirement.spending;
+  const hs = housingSummary(plan, age);
+  const housing = hs ? hs.atRetire : 0;
+  const spending = everythingElse + housing; // total spending, housing included
   const otherIncome = income.reduce((s, x) => s + x.today, 0);
   const fromPortfolio = Math.max(0, spending - otherIncome);
   const medianAtRetire = sim.percentiles[sim.accYears][2];
@@ -272,7 +279,7 @@ export function retirementSummary(plan, sim, age) {
     return k < failed.length ? failed[k] : null;
   };
   return {
-    spending, income, otherIncome, fromPortfolio, medianToday,
+    spending, everythingElse, housing, income, otherIncome, fromPortfolio, medianToday,
     withdrawalRate: medianToday > 0 ? fromPortfolio / medianToday : null,
     ranOutBy: { tenth: share(0.1), half: share(0.5) },
     firstFailure: failed.length ? failed[0] : null,

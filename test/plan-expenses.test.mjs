@@ -15,7 +15,7 @@ const exp = (over) => ({ ...newExpense(), id: 'e', name: 'x', ...over });
 
 test('old plans load with no expenses, and bad expense values are cleaned', () => {
   const n = normalizePlan({ v: 3, accounts: [] }, NOW);
-  assert.equal(n.v, 4);
+  assert.equal(n.v, 5);
   assert.deepEqual(n.expenses, []);
   assert.deepEqual(n.reserve, { amount: 0, topUp: 0 });
   const bad = normalizePlan({ expenses: [{ name: 'y'.repeat(500), amount: 'abc', startAge: -4, years: 900, repeatEvery: 2, untilAge: 'z', source: 5 }, ...Array(60).fill({})], reserve: { amount: -1, topUp: 'q' } }, NOW);
