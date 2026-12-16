@@ -53,6 +53,7 @@ The samples are generated, fake data (see [`scripts/make-samples.mjs`](scripts/m
   planned (Progress), compares one what-if change at a time, shows an after-tax view for Roth vs Traditional vs taxable
   accounts, and warns when planned IRA or 401(k) contributions pass the IRS limit. The limits and tax rates are editable
   tables on the Assumptions tab: check them against irs.gov each year.
+  Not sure what numbers to collect first? See the [data-gathering checklist](docs/plan-data-checklist.md).
 - **Backup and restore**, to move your data between devices (see below)
 - Works on desktop, tablet, and phone; installable as a Home Screen app; light and dark mode
 
