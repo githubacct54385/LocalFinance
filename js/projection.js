@@ -185,7 +185,7 @@ export function simulate(plan, { years, startMonth = 0, extraMonthly = 0, paths 
   return { years, paths, byYear, percentiles, start, afterTax, bucketMedians };
 }
 
-const BUCKET_ORDER = { free: 0, pretax: 1, taxable: 2, asis: 3 };
+const BUCKET_ORDER = { free: 0, pretax: 1, taxable: 2, edu: 3, asis: 4 };
 
 /** Convert a nominal value `year` years out into today's money. */
 export const toToday = (value, year, inflationPct) => value / (1 + inflationPct / 100) ** year;

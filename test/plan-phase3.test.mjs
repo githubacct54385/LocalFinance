@@ -180,3 +180,18 @@ test('bad inputs return a reason instead of throwing', () => {
   assert.equal(lifecycle(p, { age: 40 }).reason, 'end-before-retire');
   assert.equal(lifecycle(defaultPlan(NOW), { age: 40 }).reason, 'no-accounts');
 });
+
+test('529 money is left out of the retirement withdrawal pool', async () => {
+  const { lifecycle } = await import('../js/retirement.js');
+  const { defaultPlan, newHolding } = await import('../js/plan.js');
+  const mk = (type, bal) => ({ id: type, name: type, type, asOf: '', growthPct: 0, costBasis: null, holdings: [{ ...newHolding('stock'), id: type, expenseRatio: 0, balance: bal }] });
+  const p = defaultPlan(new Date(2026, 11, 14));
+  p.accounts = [mk('Roth IRA', 5000000), mk('529 education', 9000000)];
+  const both = lifecycle(p, { age: 40, paths: 20 });
+  p.accounts = [mk('Roth IRA', 5000000)];
+  const one = lifecycle(p, { age: 40, paths: 20 });
+  assert.equal(both.start, one.start);
+  assert.equal(both.success, one.success);
+  p.accounts = [mk('529 education', 9000000)];
+  assert.deepEqual(lifecycle(p, { age: 40, paths: 20 }), { ok: false, reason: 'no-accounts' });
+});
