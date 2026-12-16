@@ -1,0 +1,7 @@
+# Keeps the pinned GitHub Actions SHAs current. The app itself has no npm dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -20,7 +20,7 @@
 //  - Money runs out the first month the portfolio cannot cover that month's need. Later months stay at zero.
 
 import { holdingsFor, normals, DEFAULT_PATHS, DEFAULT_SEED, PERCENTILES } from './projection.js';
-import { stockShare } from './plan.js';
+import { stockShare, TAX_BUCKET } from './plan.js';
 
 const monthlyRate = (annual) => (1 + annual) ** (1 / 12);
 export const MAX_PLAN_YEARS = 80;
@@ -51,7 +51,7 @@ export function glideShare(plan, atAge, startShare) {
  * only bond funds) get an empty fund of the other kind with the account's average expense ratio.
  */
 function lifeHoldings(plan) {
-  const hs = holdingsFor(plan);
+  const hs = holdingsFor(plan).filter((h) => h.bucket !== 'edu'); // 529 money is earmarked for education
   if (!plan.glide.enabled) return hs;
   const extra = [];
   for (const id of new Set(hs.map((h) => h.acct))) {
@@ -77,7 +77,7 @@ function lifeHoldings(plan) {
  */
 export function lifecycle(plan, { age, startMonth = 0, paths = DEFAULT_PATHS, seed = DEFAULT_SEED, spending = plan.retirement.spending } = {}) {
   const endAge = plan.retirement.endAge;
-  if (!plan.accounts.some((a) => a.holdings.length)) return { ok: false, reason: 'no-accounts' };
+  if (!plan.accounts.some((a) => a.holdings.length && TAX_BUCKET[a.type] !== 'edu')) return { ok: false, reason: 'no-accounts' };
   if (!(endAge > plan.retireAge)) return { ok: false, reason: 'end-before-retire' };
   const years = Math.min(MAX_PLAN_YEARS, endAge - age);
   const accYears = Math.max(0, Math.min(years, plan.retireAge - age));

@@ -5,16 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only token for every job. Nothing in CI can write to the repo.
 permissions:
   contents: read
 
 jobs:
+  # Required check: "test". Includes the privacy and security-gate tests.
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -22,6 +27,25 @@ jobs:
       - name: Syntax check
         run: for f in js/*.js sw.js; do node --check "$f"; done
 
-      # Unit tests plus the privacy guards (CSP, no network APIs, no data files tracked).
+      # Unit tests plus the privacy guards and the security gate (CSP, no network APIs, no new
+      # dependencies, no secrets, no data files tracked).
       - name: Tests
         run: npm test
+
+  # Required check: "data-never-leaves-browser". The centerpiece gate: proves, on every PR, that
+  # stored data has no way out of the browser (CSP connect-src 'none', no network or navigation APIs,
+  # no third-party code, no new dependencies, strict service worker, no secrets or data files).
+  data-never-leaves-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Privacy and security gate
+        run: node --test test/privacy.test.mjs test/security-gate.test.mjs test/sw.test.mjs
