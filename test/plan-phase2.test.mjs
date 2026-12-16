@@ -156,7 +156,7 @@ test('normalizePlan keeps phase 2 data and sanitizes it; old v1 plans still load
   assert.deepEqual(normalizePlan(JSON.parse(JSON.stringify(p)), NOW), p);
   const v1 = { v: 1, birthYear: 1990, retireAge: 65, accounts: [{ id: 'a', name: 'x', type: 'Roth IRA', holdings: [] }] };
   const n = normalizePlan(v1, NOW);
-  assert.equal(n.v, 4);
+  assert.equal(n.v, 5);
   assert.deepEqual(n.tax, defaultPlan(NOW).tax);
   assert.deepEqual(n.limits, DEFAULT_LIMITS);
   assert.deepEqual(n.history, []);
