@@ -1,0 +1,6 @@
+# Changes to CI, the privacy/security tests and the security-sensitive files need the owner's review.
+/.github/ @githubacct54385
+/test/ @githubacct54385
+/sw.js @githubacct54385
+/index.html @githubacct54385
+/package.json @githubacct54385
