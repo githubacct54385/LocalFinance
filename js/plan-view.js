@@ -9,11 +9,11 @@ import {
   newAccount, newHolding, normalizePlan, accountBalance, accountYearly, holdingYearly,
   planBalance, planYearly, allocation, ageNow, goalTarget,
   BUCKETS, DEFAULT_TAX, DEFAULT_LIMITS, recordBalance, historyTotals, yearsBetween, baselineAt, progressStatus,
-  applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
+  applyWhatIf, stockShare, limitChecks, newIncome, MAX_INCOME, newExpense, MAX_EXPENSES, DEFAULT_GLIDE, DEFAULT_RETIREMENT,
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
 import { parseHoldingsText, combineRows, matchHoldings, applyImport, feeSummary, MAX_IMPORT_CHARS } from './holdings-import.js';
-import { lifecycle, retirementSummary, sustainableSpending } from './retirement.js';
+import { lifecycle, retirementSummary, sustainableSpending, expensesSummary } from './retirement.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const money = (c) => fmtMoney(c, { whole: true });
@@ -370,6 +370,17 @@ export function createPlanUi(deps) {
 
   const sigOf = (p) => JSON.stringify({ ...p, baseline: null, history: null });
 
+  function expensesCard(p, age, opts, success) {
+    if (!p.expenses.length && !p.reserve.amount && !p.reserve.topUp) return '';
+    const e = expensesSummary(p, age, opts, success);
+    const pct = (x) => Math.round(x * 100) + '%';
+    const lines = e.items.map((x) => `<li>${esc(x.name || 'Expense')}: ${x.payments ? `${x.payments} payment${x.payments > 1 ? 's' : ''}, ${money(x.total)} in today's dollars${x.outside ? ' (paid outside this plan)' : ''}` : 'no payment falls in your plan years'}</li>`).join('');
+    return `<section class="card"><h2>Effect of planned expenses</h2>
+        <ul class="steps">${lines}<li><b>Total: ${money(e.total)}</b> in today's dollars, ${money(e.fromPortfolio)} from your investments</li>
+          ${e.chanceWithout === null ? '' : `<li>Chance the money lasts: <b>${pct(e.chanceWith)}</b> with these expenses and reserve, ${pct(e.chanceWithout)} without</li>`}</ul>
+        <p class="hint">An estimate from the same simulation, not advice. Real costs change, and these are only the amounts you typed.</p></section>`;
+  }
+
   function retirementView() {
     const p = plan();
     const now = new Date();
@@ -384,6 +395,27 @@ export function createPlanUi(deps) {
           <label>Starts at age<input type="number" min="40" max="100" step="1" inputmode="numeric" data-pf="income.${i}.startAge" value="${it.startAge}"></label></div>
         <label class="check"><input type="checkbox" data-pf="income.${i}.cola"${it.cola ? ' checked' : ''}> Rises with inflation (like Social Security)</label>
         <p class="hint">${it.cola ? 'Keeps its buying power: it is worth the same in today\'s dollars every year.' : `Fixed in dollars from the day it starts, so inflation erodes it. It is the amount shown, in today's dollars, as of age ${it.startAge}.`}</p></div>`).join('');
+    const srcOpts = (sel) => `<option value="portfolio"${sel === 'portfolio' ? ' selected' : ''}>Any account</option>${p.accounts.map((a) => `<option value="${esc(a.id)}"${sel === a.id ? ' selected' : ''}>${esc(a.name || a.type)} first</option>`).join('')}<option value="outside"${sel === 'outside' ? ' selected' : ''}>Savings outside this plan</option>`;
+    const expenseRows = p.expenses.map((it, i) => `<div class="card holding form">
+        <div class="row between"><h2>${esc(it.name || 'Expense ' + (i + 1))}</h2><button class="btn secondary small" data-action="plan-expense-del" data-i="${i}">Remove</button></div>
+        <div class="plan-grid3">
+          <label>Name<input type="text" data-pf="expenses.${i}.name" value="${esc(it.name)}" maxlength="80" autocomplete="off" placeholder="Replacement car"></label>
+          <label>Each payment, today's $<input type="number" min="0" step="500" inputmode="decimal" data-pf="expenses.${i}.amount" data-dollars="1" value="${it.amount / 100}"></label>
+          <label>First paid at age<input type="number" min="0" max="110" step="1" inputmode="numeric" data-pf="expenses.${i}.startAge" value="${it.startAge}"></label></div>
+        <div class="plan-grid3">
+          <label>Paid each year for<input type="number" min="1" max="40" step="1" inputmode="numeric" data-pf="expenses.${i}.years" value="${it.years}"></label>
+          <label>Repeats every (years, 0 = never)<input type="number" min="0" max="60" step="1" inputmode="numeric" data-pf="expenses.${i}.repeatEvery" value="${it.repeatEvery}"></label>
+          <label>Last start age (blank = to the end)<input type="number" min="0" max="110" step="1" inputmode="numeric" data-pf="expenses.${i}.untilAge" value="${it.untilAge ?? ''}"></label></div>
+        <label>Paid from<select data-pf="expenses.${i}.source">${srcOpts(it.source)}</select></label>
+        <p class="hint">${it.years > 1 ? `${it.years} yearly payments, like tuition. ` : 'A one-time payment. '}Each payment is taken in the first month of its year and grows with inflation to then. ${it.source === 'outside' ? 'Paid from savings outside this plan, so it is listed but does not change the results.' : 'If the chosen account runs short, the rest comes from your other accounts.'}</p></div>`).join('');
+    const rs = p.reserve;
+    const expenseCards = `<section class="card"><div class="row between"><h2>Planned expenses</h2><button class="btn small" data-action="plan-expense-add"${p.expenses.length >= MAX_EXPENSES ? ' disabled' : ''}>+ Add expense</button></div>
+        <p class="hint">${p.expenses.length ? '' : 'One-off or repeating costs: a car every 10 years, a child\'s college (set it to pay for 4 years from a 529 account), a home repair. '}Enter today's prices. Nothing is looked up for you.</p>${expenseRows}</section>
+      <section class="card form"><h2>Reserve to keep untouched</h2>
+        <div class="plan-grid2">
+          <label>Keep at least, today's $<input type="number" min="0" step="1000" inputmode="decimal" data-pf="reserve.amount" data-dollars="1" value="${rs.amount / 100}"></label>
+          <label>Raise it each year by, today's $<input type="number" min="0" step="500" inputmode="decimal" data-pf="reserve.topUp" data-dollars="1" value="${rs.topUp / 100}"></label></div>
+        <p class="hint">A flexible family or emergency fund. The simulation never spends it: any month when spending or an expense would take your investments below the reserve counts as the money running out. It stays invested and is part of your balances on the chart.</p></section>`;
     const setup = `<section class="card form"><h2>Retirement spending</h2>
         <div class="plan-grid3">
           <label>Spend per year, today's $<input type="number" min="0" step="1000" inputmode="decimal" data-pf="retirement.spending" data-dollars="1" value="${p.retirement.spending / 100}"></label>
@@ -394,6 +426,7 @@ export function createPlanUi(deps) {
           <button class="btn secondary small" data-action="plan-spend-from-goal"${p.goal.type === 'income' ? '' : ' disabled'}>Use my goal income</button></p></section>
       <section class="card"><div class="row between"><h2>Other income</h2><button class="btn small" data-action="plan-income-add"${p.income.length >= MAX_INCOME ? ' disabled' : ''}>+ Add income</button></div>
         <p class="hint">${p.income.length ? 'Other income lowers what your investments must pay.' : 'Social Security, a pension, or part-time work. Type in the estimate from your own statement, in today\'s dollars. Nothing is looked up for you.'}</p>${incomeRows}</section>
+      ${expenseCards}
       <section class="card form"><h2>Glide path: shift toward bonds over time</h2>
         <label class="check"><input type="checkbox" data-pf="glide.enabled"${g.enabled ? ' checked' : ''}> Move money from stocks to bonds as I get older</label>
         ${g.enabled ? `<div class="plan-grid2">
@@ -447,6 +480,7 @@ export function createPlanUi(deps) {
           <li><b>From your investments: ${money(sum.fromPortfolio)} a year</b></li></ul>
         <p class="hint">Rule-of-thumb check: ${sum.withdrawalRate === null ? 'there is no typical balance to compare with.' : `taking ${(sum.withdrawalRate * 100).toFixed(1)}% of the typical balance in year one. Many planners treat about 4% as a starting point for a 30-year retirement, and less for a longer one. This is a rule of thumb, not a guarantee.`}
           Other income that starts after you retire is not counted in this first year, but it is in the simulation.</p></section>
+      ${expensesCard(p, age, opts, sim.success)}
       <section class="card"><h2>How much could you spend?</h2>
         ${sust ? `<ul class="steps"><li>With a 90% chance the money lasts: about <b>${money(sust.s90)}</b> a year</li><li>With a 75% chance: about <b>${money(sust.s75)}</b> a year</li><li>With a 50% chance: about <b>${money(sust.s50)}</b> a year</li></ul>
           <p class="hint">Today's dollars, rising with inflation, with the same assumptions and other income as above. Higher spending means a lower chance.</p>` : '<p class="hint">Find the yearly spending that gives a 90%, 75%, or 50% chance of the money lasting to your plan-until age.</p>'}
@@ -525,9 +559,11 @@ export function createPlanUi(deps) {
     }
     if (act === 'plan-income-add') { await save({ ...p, income: [...p.income, { ...newIncome(), id: uuid().slice(0, 12), name: p.income.length ? '' : 'Social Security' }] }); deps.rerender(); return true; }
     if (act === 'plan-income-del') { await save({ ...p, income: p.income.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
+    if (act === 'plan-expense-add') { await save({ ...p, expenses: [...p.expenses, { ...newExpense(), id: uuid().slice(0, 12) }] }); deps.rerender(); return true; }
+    if (act === 'plan-expense-del') { await save({ ...p, expenses: p.expenses.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
     if (act === 'plan-spend-from-goal') { await save({ ...p, retirement: { ...p.retirement, spending: p.goal.income } }); deps.rerender(); return true; }
     if (act === 'plan-reset-retirement') {
-      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [] });
+      await save({ ...p, retirement: { ...DEFAULT_RETIREMENT }, glide: { ...DEFAULT_GLIDE, toAge: p.retireAge }, income: [], expenses: [], reserve: { amount: 0, topUp: 0 } });
       deps.toast('Retirement settings reset'); deps.rerender(); return true;
     }
     const redrawResults = () => { document.querySelector('#proj-out').innerHTML = resultsView(); return true; };
@@ -660,7 +696,7 @@ export function createPlanUi(deps) {
     }
     if (t.dataset.pf) {
       const next = JSON.parse(JSON.stringify(plan()));
-      const raw = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' || t.type === 'text' ? t.value : t.value === '' && t.dataset.pf === 'glide.startStockPct' ? null : readNum();
+      const raw = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' || t.type === 'text' ? t.value : t.value === '' && /^(glide\.startStockPct|expenses\.\d+\.untilAge)$/.test(t.dataset.pf) ? null : readNum();
       setPath(next, t.dataset.pf, t.dataset.dollars && raw !== null ? Math.round(raw * 100) : raw);
       const clean = normalizePlan(next);
       await save(clean);
