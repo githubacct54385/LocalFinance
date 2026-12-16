@@ -13,6 +13,7 @@ import {
 } from './plan.js';
 import { project, toToday, makeBaseline } from './projection.js';
 import { parseHoldingsText, combineRows, matchHoldings, applyImport, feeSummary, MAX_IMPORT_CHARS } from './holdings-import.js';
+import { fullRetirementMonths, ageLabel, creditCheck, compareClaimAges, monthlyBenefit, incomeEntry, MIN_CLAIM_AGE, MAX_CLAIM_AGE } from './social-security.js';
 import { lifecycle, retirementSummary, sustainableSpending, expensesSummary } from './retirement.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -30,7 +31,7 @@ export const DISCLAIMER = '<b>Estimates, not financial advice.</b> These are sim
  *   getInvesting(): active recurring investing rows from the bank data   rerender(), toast(msg), askConfirm(msg, label)
  */
 export function createPlanUi(deps) {
-  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null, imp: null };
+  const ui = { sub: 'accounts', editing: null, real: true, afterTax: false, extra: 0, cmp: null, sustain: null, imp: null, ss: { est: null, claim: null, worked: null, cut: 0 } };
   const plan = () => deps.getPlan();
   const save = (p) => deps.savePlan(p);
 
@@ -381,6 +382,41 @@ export function createPlanUi(deps) {
         <p class="hint">An estimate from the same simulation, not advice. Real costs change, and these are only the amounts you typed.</p></section>`;
   }
 
+
+  /** The Social Security helper. Its inputs are kept only while the page is open: the plan stores just the Other income entry. */
+  function socialSecurityCard(p, age) {
+    const s = ui.ss;
+    const fra = fullRetirementMonths(p.birthYear);
+    const worked = s.worked ?? Math.max(0, age - 22);
+    const left = Math.max(0, p.retireAge - age);
+    const cr = creditCheck(worked, s.left ?? left);
+    const claim = s.claim ?? fra;
+    const est = s.est;
+    let body = '<p class="hint">Enter your estimated monthly benefit at full retirement age from your own statement to see the comparison.</p>';
+    if (est > 0) {
+      const cmp = compareClaimAges(est * 100, p.birthYear, s.cut);
+      const be = (x) => (x === null ? 'no break-even' : `about age ${x}`);
+      const chosen = monthlyBenefit(est * 100, p.birthYear, claim, s.cut);
+      body = `<div class="scroll-x"><table class="t"><thead><tr><th>Claim at</th><th>Per month</th><th>Per year</th></tr></thead><tbody>
+          ${cmp.rows.map((r) => `<tr><td>${r.label}</td><td>${money(r.monthly)}</td><td>${money(r.monthly * 12)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="hint">Waiting from 62 to ${ageLabel(fra)} pays more in total after ${be(cmp.breakEven.fraVs62)}, and waiting from there to 70 after ${be(cmp.breakEven.seventyVsFra)}. This ignores inflation adjustments and investment returns, and it says nothing about how long you will live.</p>
+        <p>Claiming at age ${Math.floor(claim / 12)}${claim % 12 ? ' and ' + (claim % 12) + ' months' : ''}: <b>${money(chosen)} a month</b>, ${money(chosen * 12)} a year in today's dollars.</p>
+        <div class="row"><button class="btn small" data-action="plan-ss-apply">Use this in my plan</button></div>
+        <p class="hint">Adds or updates a "Social Security" entry above. It starts at age ${Math.ceil(claim / 12)}, since the plan works in whole years, and rises with inflation.</p>`;
+    }
+    return `<section class="card form"><h2>Social Security helper</h2>
+        <div class="plan-grid3">
+          <label>Monthly benefit at full retirement age, today's $<input type="number" min="0" step="50" inputmode="decimal" data-ss="est" value="${est ?? ''}"></label>
+          <label>Claim at age (months allowed)<select data-ss="claim">${Array.from({ length: (MAX_CLAIM_AGE - MIN_CLAIM_AGE) * 12 + 1 }, (_, i) => MIN_CLAIM_AGE * 12 + i).filter((m) => m % 12 === 0 || m === fra).map((m) => `<option value="${m}"${m === claim ? ' selected' : ''}>${ageLabel(m)}${m === fra ? ' (full retirement age)' : ''}</option>`).join('')}</select></label>
+          <label>Benefit cut to test (%)<input type="number" min="0" max="100" step="5" inputmode="decimal" data-ss="cut" value="${s.cut}"></label></div>
+        <div class="plan-grid2">
+          <label>Years you have worked in US-covered jobs<input type="number" min="0" max="60" step="1" inputmode="numeric" data-ss="worked" value="${worked}"></label>
+          <label>Years you still expect to work<input type="number" min="0" max="60" step="1" inputmode="numeric" data-ss="left" value="${s.left ?? left}"></label></div>
+        <p class="hint">${cr.eligible ? `Likely eligible: about ${cr.total} of the 40 work credits needed by the time you stop working.` : `Not yet eligible at this pace: about ${cr.total} of 40 credits by the time you stop working, so roughly ${cr.shortfallYears} more year${cr.shortfallYears === 1 ? '' : 's'} of covered work.`} You earn up to 4 credits a year, so 40 credits is 10 years. Work outside the US is not counted, and no totalization agreement is assumed.</p>
+        ${body}
+        <p class="hint">Your estimate comes from the statement in your own account at ssa.gov, which you open yourself: this app makes no requests. Your full retirement age is ${ageLabel(fra)}. The numbers are estimates from your own entry, not advice, and they ignore taxes on benefits, spousal and survivor benefits, work-while-claiming limits, and future law changes. The cut test lowers every amount above by that percentage to see how much your plan relies on it.</p></section>`;
+  }
+
   function retirementView() {
     const p = plan();
     const now = new Date();
@@ -426,6 +462,7 @@ export function createPlanUi(deps) {
           <button class="btn secondary small" data-action="plan-spend-from-goal"${p.goal.type === 'income' ? '' : ' disabled'}>Use my goal income</button></p></section>
       <section class="card"><div class="row between"><h2>Other income</h2><button class="btn small" data-action="plan-income-add"${p.income.length >= MAX_INCOME ? ' disabled' : ''}>+ Add income</button></div>
         <p class="hint">${p.income.length ? 'Other income lowers what your investments must pay.' : 'Social Security, a pension, or part-time work. Type in the estimate from your own statement, in today\'s dollars. Nothing is looked up for you.'}</p>${incomeRows}</section>
+      ${socialSecurityCard(p, age)}
       ${expenseCards}
       <section class="card form"><h2>Glide path: shift toward bonds over time</h2>
         <label class="check"><input type="checkbox" data-pf="glide.enabled"${g.enabled ? ' checked' : ''}> Move money from stocks to bonds as I get older</label>
@@ -558,6 +595,15 @@ export function createPlanUi(deps) {
       deps.rerender(); return true;
     }
     if (act === 'plan-income-add') { await save({ ...p, income: [...p.income, { ...newIncome(), id: uuid().slice(0, 12), name: p.income.length ? '' : 'Social Security' }] }); deps.rerender(); return true; }
+    if (act === 'plan-ss-apply') {
+      const s = ui.ss;
+      if (!(s.est > 0)) return true;
+      const e = incomeEntry(s.est * 100, p.birthYear, s.claim ?? fullRetirementMonths(p.birthYear), s.cut);
+      const at = p.income.findIndex((x) => x.name === 'Social Security');
+      if (at < 0 && p.income.length >= MAX_INCOME) { deps.toast('Remove an income entry first.'); return true; }
+      const income = at < 0 ? [...p.income, { ...newIncome(), id: uuid().slice(0, 12), ...e }] : p.income.map((x, i) => (i === at ? { ...x, ...e } : x));
+      await save({ ...p, income }); deps.toast('Social Security added to Other income'); deps.rerender(); return true;
+    }
     if (act === 'plan-income-del') { await save({ ...p, income: p.income.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
     if (act === 'plan-expense-add') { await save({ ...p, expenses: [...p.expenses, { ...newExpense(), id: uuid().slice(0, 12) }] }); deps.rerender(); return true; }
     if (act === 'plan-expense-del') { await save({ ...p, expenses: p.expenses.filter((_, i) => i !== +a.dataset.i) }); deps.rerender(); return true; }
@@ -685,6 +731,15 @@ export function createPlanUi(deps) {
         return true;
       }
       return false;
+    }
+    if (t.dataset.ss) {
+      const k = t.dataset.ss;
+      if (k === 'est') ui.ss.est = t.value === '' ? null : Math.max(0, readNum());
+      else if (k === 'claim') ui.ss.claim = Math.round(readNum());
+      else if (k === 'cut') ui.ss.cut = Math.min(100, Math.max(0, readNum()));
+      else ui.ss[k] = Math.max(0, Math.floor(readNum()));
+      deps.rerender();
+      return true;
     }
     if (t.dataset.cmp) {
       const f = t.dataset.cmp;
