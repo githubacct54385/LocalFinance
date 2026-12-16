@@ -34,6 +34,7 @@ rule or detection improvement applies retroactively to everything you have alrea
 | `js/categories.js` | Merchant normalization, keyword and user rules | yes |
 | `js/analysis.js` | Classify rows; monthly, category, and merchant summaries | yes |
 | `js/recurring.js` | Detect subscriptions, bills, income, and recurring investing | yes |
+| `js/social-security.js` | Work-credit check, full retirement age, claim-age benefit factors, break-even age, and the Other income entry (user-entered estimate, nothing stored but that entry) | yes |
 | `js/plan.js` | Investment plan model: accounts, holdings, assumptions, validation of stored or imported plans | yes |
 | `js/holdings-import.js` | Parse a brokerage positions CSV or pasted table, match rows to holdings, preview and apply balance and expense ratio changes | yes |
 | `js/projection.js` | Monte Carlo and steady-return projection engine (seeded, so results are repeatable) | yes |
