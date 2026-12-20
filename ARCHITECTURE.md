@@ -38,6 +38,9 @@ rule or detection improvement applies retroactively to everything you have alrea
 | `js/plan.js` | Investment plan model: accounts, holdings, assumptions, validation of stored or imported plans | yes |
 | `js/holdings-import.js` | Parse a brokerage positions CSV or pasted table, match rows to holdings, preview and apply balance and expense ratio changes | yes |
 | `js/projection.js` | Monte Carlo and steady-return projection engine (seeded, so results are repeatable) | yes |
+| `js/timeline.js` | Life timeline events (one-time, spread, monthly), funding sources, and the Monte Carlo run with money leaving the portfolio. Stored in its own meta key `timeline`, so plan data versions are untouched | yes |
+| `js/timeline-view.js` | The Timeline tab: drag-and-drop palette, chart, event editor | no |
+| `js/pages.js` | Which tabs are on or off (meta key `prefs`); Data and Settings can never be hidden | yes |
 | `js/store.js` | IndexedDB persistence, backup and restore, memory fallback | no (IndexedDB) |
 | `js/charts.js` | Hand-written SVG charts | no (returns markup) |
 | `js/plan-view.js` | The Plan tab: accounts editor, projection, assumptions | no |

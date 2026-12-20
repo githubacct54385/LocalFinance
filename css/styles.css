@@ -261,3 +261,35 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 .advanced label { margin-top: 8px; max-width: 200px; }
 
 .form textarea { width: 100%; font: inherit; font-size: 13px; padding: 8px; border: 1px solid var(--grid); border-radius: 8px; background: var(--card, transparent); color: inherit; resize: vertical; }
+
+/* settings: pages on and off */
+[hidden] { display: none !important; }
+.tabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; }
+.tab { padding-left: 10px; padding-right: 10px; }
+.page-row { padding: 10px 0; border-top: 1px solid var(--grid); align-items: flex-start; flex-wrap: nowrap; }
+.page-row:first-child { border-top: 0; }
+.hint.block { display: block; margin-top: 2px; }
+.switch { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 44px; white-space: nowrap; }
+.switch input { width: 22px; height: 22px; accent-color: var(--accent); }
+
+/* life timeline */
+.tl-palette { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.tl-chip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tl-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; padding: 6px 12px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
+.tl-chart { user-select: none; -webkit-user-select: none; }
+.tl-chart .tl-base { fill: none; stroke: var(--ink-2); stroke-opacity: 0.55; stroke-width: 2; stroke-dasharray: 2 4; }
+.tl-chart .tl-guide { stroke: var(--accent); stroke-width: 1.5; }
+.tl-ev { cursor: grab; outline: none; }
+.tl-ev .tl-bar { fill: var(--s1); fill-opacity: 0.85; }
+.tl-ev .tl-mark { fill: var(--s2); }
+.tl-ev.paycheck .tl-bar { fill: var(--baseline); fill-opacity: 1; }
+.tl-ev.paycheck .tl-mark { fill: var(--baseline); stroke: var(--ink-2); stroke-width: 1; }
+.tl-ev.out { opacity: 0.45; }
+.tl-ev .tl-label { font-size: 12px; fill: var(--ink); }
+.tl-ev .tl-label.in { fill: #fff; }
+.tl-ev.paycheck .tl-label.in { fill: var(--ink); }
+.tl-ev.sel .tl-bar, .tl-ev.sel .tl-mark, .tl-ev:focus-visible .tl-bar, .tl-ev:focus-visible .tl-mark { stroke: var(--ink); stroke-width: 2; }
+.legend .l-base { background: var(--ink-2); opacity: 0.55; }
+.tl-row { cursor: pointer; }
+label.inline { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.kpi .value.neg { color: var(--bad); }

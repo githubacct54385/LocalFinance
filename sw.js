@@ -2,12 +2,12 @@
 // App files are served network-first (bypassing the browser HTTP cache), so a normal reload always gets
 // the latest deploy. The cache is only the offline fallback. VERSION no longer needs bumping per deploy.
 
-const VERSION = 'lf-v13';
+const VERSION = 'lf-v14';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/analysis.js', './js/categories.js', './js/charts.js', './js/csv.js',
-  './js/holdings-import.js', './js/housing.js', './js/import.js', './js/plan.js', './js/plan-view.js', './js/projection.js', './js/recurring.js', './js/retirement.js', './js/health.js', './js/social-security.js', './js/store.js', './js/transfers.js', './js/util.js', './js/wf.js',
+  './js/holdings-import.js', './js/housing.js', './js/import.js', './js/plan.js', './js/plan-view.js', './js/projection.js', './js/recurring.js', './js/retirement.js', './js/health.js', './js/social-security.js', './js/pages.js', './js/store.js', './js/timeline.js', './js/timeline-view.js', './js/transfers.js', './js/util.js', './js/wf.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 

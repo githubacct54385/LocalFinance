@@ -3,6 +3,8 @@
 // and the UI warns that data will not persist.
 
 import { normalizePlan } from './plan.js';
+import { normalizeTimeline } from './timeline.js';
+import { normalizePrefs } from './pages.js';
 
 const DB_NAME = 'localfinance';
 const STORES = ['accounts', 'transactions', 'meta'];
@@ -85,6 +87,8 @@ export async function exportBackup() {
     transactions: await getAll('transactions'),
     rules: await getMeta('rules', []),
     plan: await getMeta('plan', null),
+    timeline: await getMeta('timeline', null),
+    prefs: await getMeta('prefs', null),
   };
 }
 
@@ -124,4 +128,6 @@ export async function importBackup(data) {
   await setMeta('rules', Array.isArray(data.rules) ? data.rules : []);
   // Older backups have no plan. A plan from a file is sanitized because a backup is outside input.
   if (data.plan) await setMeta('plan', normalizePlan(data.plan));
+  if (data.timeline) await setMeta('timeline', normalizeTimeline(data.timeline));
+  if (data.prefs) await setMeta('prefs', normalizePrefs(data.prefs));
 }
