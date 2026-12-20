@@ -9,10 +9,13 @@ import { CATEGORIES, merchantGroup } from './categories.js';
 import { trendChart, barList } from './charts.js';
 import { createPlanUi } from './plan-view.js';
 import { defaultPlan, normalizePlan } from './plan.js';
+import { createTimelineUi } from './timeline-view.js';
+import { emptyTimeline, normalizeTimeline } from './timeline.js';
+import { PAGES, defaultPrefs, normalizePrefs, isShown, setShown, pageToShow } from './pages.js';
 import { esc, fmtMoney, fmtDate, monthLong, titleCase, slug, monthOf, uuid } from './util.js';
 
 const S = {
-  accounts: [], txns: [], rules: [], plan: defaultPlan(), rows: [], months: [], latest: '', recurring: [],
+  accounts: [], txns: [], rules: [], plan: defaultPlan(), timeline: emptyTimeline(), prefs: defaultPrefs(), rows: [], months: [], latest: '', recurring: [],
   view: 'overview', period: '', results: [], persistent: true, skipped: new Set(), reviewStack: [], focusKey: '',
   filter: { q: '', account: '', category: '', kind: 'all', limit: 100 },
 };
@@ -115,7 +118,7 @@ const needsCategory = (r) => r.category === 'Uncategorized' && (r.type === 'spen
 
 function reviewBanner() {
   const n = S.rows.filter(needsCategory).length;
-  if (!n) return '';
+  if (!n || !isShown(S.prefs, 'transactions')) return '';
   return `<div class="banner row between"><span>${n} transaction${n === 1 ? '' : 's'} need a category.</span>
     <button class="btn small" data-view="review">Review</button></div>`;
 }
@@ -340,14 +343,45 @@ const planUi = createPlanUi({
   askConfirm: (msg, label) => askConfirm(msg, label),
 });
 
-const VIEWS = { overview, transactions, recurring, review, plan: () => planUi.render(), data: dataView };
+const timelineUi = createTimelineUi({
+  getPlan: () => S.plan,
+  savePlan: async (plan) => { S.plan = plan; await store.setMeta('plan', plan); },
+  getTimeline: () => S.timeline,
+  saveTimeline: async (t) => { S.timeline = t; await store.setMeta('timeline', t); },
+  rerender: () => render(),
+  toast: (msg) => toast(msg),
+  hasView: (id) => isShown(S.prefs, id),
+});
+
+/* ---------- settings: turn pages on and off ---------- */
+
+function settingsView() {
+  const rows = PAGES.map((p) => `<li class="row between page-row">
+      <span><b>${esc(p.label)}</b><span class="hint block">${esc(p.note)}</span></span>
+      <label class="switch"><input type="checkbox" data-page="${p.id}"${isShown(S.prefs, p.id) ? ' checked' : ''}${p.locked ? ' disabled' : ''}>
+        <span>${p.locked ? 'Always on' : isShown(S.prefs, p.id) ? 'On' : 'Off'}</span></label></li>`).join('');
+  return `<section class="card"><h2>Pages</h2>
+    <p>Turn off the pages you do not use. This only hides them: nothing is deleted, your data stays on this device, and turning a page back on brings it back exactly as it was.</p>
+    <ul class="list">${rows}</ul>
+    <p class="hint">Hidden pages are kept in your backups too. To remove your data for good, use Delete all data on the Data page.</p></section>`;
+}
+
+const VIEWS = { overview, transactions, recurring, review, plan: () => planUi.render(), timeline: () => timelineUi.render(), data: dataView, settings: settingsView };
 
 function render() {
+  const wanted = S.view === 'review' ? 'transactions' : S.view;
+  if (pageToShow(S.prefs, wanted) !== wanted) S.view = pageToShow(S.prefs, wanted); // the page was turned off
   document.querySelectorAll('.tab').forEach((b) => {
     const current = S.view === 'review' ? 'transactions' : S.view; // Review lives under Activity
+    b.hidden = !isShown(S.prefs, b.dataset.view);
     if (b.dataset.view === current) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   view.innerHTML = VIEWS[S.view]();
+  // A button that points at a page that is off would do nothing useful, so drop it (with its banner or hint line).
+  view.querySelectorAll('[data-view]').forEach((el) => {
+    const target = el.dataset.view === 'review' ? 'transactions' : el.dataset.view;
+    if (!isShown(S.prefs, target)) (el.closest('.banner, p') ?? el).remove();
+  });
   hideTip();
 }
 
@@ -507,6 +541,7 @@ document.addEventListener('click', async (e) => {
   if (!a) { if (!e.target.closest('[data-tip]')) hideTip(); return; }
   const act = a.dataset.action;
   if (await planUi.click(a)) return;
+  if (await timelineUi.click(a)) return;
   if (act === 'open-tx') openTx(a.dataset.id);
   else if (act === 'close-dlg') $('#dlg').close();
   else if (act === 'more') { S.filter.limit += 100; $('#txlist').innerHTML = txList(); }
@@ -543,7 +578,7 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.tx')) { e.preventDefault(); openTx(e.target.dataset.id); }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.plan-acct')) { e.preventDefault(); e.target.click(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.plan-acct, .tl-row')) { e.preventDefault(); e.target.click(); }
 });
 
 document.addEventListener('submit', (e) => {
@@ -555,6 +590,8 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (S.view === 'plan' && await planUi.change(t)) return;
+  if (S.view === 'timeline' && await timelineUi.change(t)) return;
+  if (t.dataset.page) { S.prefs = setShown(S.prefs, t.dataset.page, t.checked); await store.setMeta('prefs', S.prefs); render(); return; }
   if (t.id === 'file-input') { const files = [...t.files]; t.value = ''; if (files.length) await importFiles(files); }
   else if (t.id === 'restore-input') { const f = t.files[0]; t.value = ''; if (f) await restore(f); }
   else if (t.id === 'period') { S.period = t.value; render(); }
@@ -614,7 +651,7 @@ async function removeAccount(id) {
 
 async function wipe() {
   await store.clearAll();
-  S.accounts = []; S.txns = []; S.rules = []; S.plan = defaultPlan(); S.results = []; S.skipped.clear(); S.reviewStack = [];
+  S.accounts = []; S.txns = []; S.rules = []; S.plan = defaultPlan(); S.timeline = emptyTimeline(); S.prefs = defaultPrefs(); S.results = []; S.skipped.clear(); S.reviewStack = [];
   recompute(); render();
   toast('All data deleted');
 }
@@ -624,6 +661,8 @@ async function load() {
   S.txns = await store.getAll('transactions');
   S.rules = await store.getMeta('rules', []);
   S.plan = normalizePlan(await store.getMeta('plan', null));
+  S.timeline = normalizeTimeline(await store.getMeta('timeline', null));
+  S.prefs = normalizePrefs(await store.getMeta('prefs', null));
   recompute();
 }
 
